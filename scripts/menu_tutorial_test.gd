@@ -1,45 +1,44 @@
 extends SceneTree
-const Game = preload("res://scripts/main.gd")
 func _initialize() -> void: run.call_deferred()
 func run() -> void:
-	var g = Game.new()
-	root.add_child(g)
-	AudioServer.set_bus_mute(0,true)
-	var original: bool = g.mode_tutorials
-	g.frontend.finish_leaving(g)
-	await process_frame
-	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://captures/art-home.png")
-	g.mode_tutorials = true
-	g.frontend.select_mode(g,1)
-	assert(g.modal=="mode_tutorial")
-	g.frontend.tutorial_click(g,Vector2(1000,740))
-	assert(g.frontend.tutorial_page==1)
-	await process_frame
-	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png("res://captures/quick-start.png")
-	g.frontend.tutorial_click(g,Vector2(250,740))
-	assert(g.frontend.tutorial_page==0)
-	g.frontend.tutorial_click(g,Vector2(300,640))
-	assert(not g.mode_tutorials)
-	g.frontend.tutorial_click(g,Vector2(450,740))
-	assert(g.modal=="hell_meld")
-	g.frontend.finish_leaving(g)
-	g.frontend.select_mode(g,0)
-	assert(g.modal=="new_match")
-	g.frontend.open_tutorial(g,0,false)
-	g.frontend.tutorial_page = 2
-	g.frontend.tutorial_click(g,Vector2(1000,740))
-	assert(g.modal=="home")
-	for mode in 2:
-		for page in 3:
-			g.frontend.open_tutorial(g,mode,false)
-			g.frontend.tutorial_page = page
-			g.frontend.tutorial_started_at = g.clock-2.7
-			await process_frame
-			await RenderingServer.frame_post_draw
-			root.get_texture().get_image().save_png("res://captures/tutorial-%d-%d.png" % [mode,page])
-	g.mode_tutorials = original
-	g.save_view_setting()
-	print("PASS: both mode routes, tutorial next/back/skip, opt-out, manual replay and screenshots")
-	quit()
+ var g=load("res://scripts/main.gd").new()
+ root.add_child(g)
+ g.set_process(false)
+ AudioServer.set_bus_mute(0,true)
+ var original: bool=g.mode_tutorials
+ g.hell_meld.run.path="user://menu-training-route-test.cfg"
+ g.guided_tutorial.progress_path="user://menu-training-progress-test.cfg"
+ g.frontend.open_tutorial(g,0,false)
+ assert(g.modal=="mode_tutorial")
+ g.frontend.tutorial_click(g,Vector2(1000,740))
+ assert(g.frontend.tutorial_page==1)
+ g.frontend.tutorial_click(g,Vector2(250,740))
+ assert(g.frontend.tutorial_page==0)
+ g.frontend.tutorial_page=2
+ g.frontend.tutorial_click(g,Vector2(1000,740))
+ assert(g.modal=="home")
+ g.mode_tutorials=true
+ g.frontend.select_mode(g,1)
+ assert(g.modal=="guided_tutorial" and g.guided_tutorial.launch_after)
+ g.guided_tutorial.jump(0)
+ var event:=InputEventMouseButton.new()
+ event.pressed=true
+ event.button_index=MOUSE_BUTTON_LEFT
+ event.position=g.guided_tutorial.NEXT.get_center()
+ g.guided_tutorial.handle(g,event)
+ assert(g.guided_tutorial.index==1)
+ g.guided_tutorial.jump(g.guided_tutorial.LESSONS.size()-1)
+ g.guided_tutorial.finish(g)
+ assert(g.modal=="hell_meld" and g.frontend.started)
+ g.hell_meld.run.enabled=false
+ g.mode_tutorials=false
+ g.frontend.select_mode(g,0)
+ assert(g.modal=="new_match")
+ g.frontend.open_tutorial(g,1,false)
+ assert(g.modal=="guided_tutorial" and not g.guided_tutorial.launch_after)
+ g.guided_tutorial.finish(g)
+ assert(g.modal=="home")
+ g.mode_tutorials=original
+ DirAccess.remove_absolute(ProjectSettings.globalize_path(g.guided_tutorial.progress_path))
+ print("PASS: Hell Deck quick start, automatic Hellatro training, chapter navigation, real-run launch, manual replay and opt-out route")
+ quit()

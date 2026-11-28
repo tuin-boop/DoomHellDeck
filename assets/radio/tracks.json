@@ -844,5 +844,45 @@
     "file": "res://assets/radio/audio/ROBLOX_033.mp3",
     "source": "033 - Roselita.mp3",
     "seconds": 169.110938
+  },
+  {
+    "id": "BALATRO_01",
+    "album": "Balatro Soundtrack",
+    "title": "Track 1",
+    "composer": "Balatro soundtrack",
+    "file": "res://assets/radio/audio/BALATRO_01.ogg",
+    "source": "Local Balatro installation / music1.ogg"
+  },
+  {
+    "id": "BALATRO_02",
+    "album": "Balatro Soundtrack",
+    "title": "Track 2",
+    "composer": "Balatro soundtrack",
+    "file": "res://assets/radio/audio/BALATRO_02.ogg",
+    "source": "Local Balatro installation / music2.ogg"
+  },
+  {
+    "id": "BALATRO_03",
+    "album": "Balatro Soundtrack",
+    "title": "Track 3",
+    "composer": "Balatro soundtrack",
+    "file": "res://assets/radio/audio/BALATRO_03.ogg",
+    "source": "Local Balatro installation / music3.ogg"
+  },
+  {
+    "id": "BALATRO_04",
+    "album": "Balatro Soundtrack",
+    "title": "Track 4",
+    "composer": "Balatro soundtrack",
+    "file": "res://assets/radio/audio/BALATRO_04.ogg",
+    "source": "Local Balatro installation / music4.ogg"
+  },
+  {
+    "id": "BALATRO_05",
+    "album": "Balatro Soundtrack",
+    "title": "Track 5",
+    "composer": "Balatro soundtrack",
+    "file": "res://assets/radio/audio/BALATRO_05.ogg",
+    "source": "Local Balatro installation / music5.ogg"
   }
 ]

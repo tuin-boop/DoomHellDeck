@@ -3,6 +3,7 @@ const Weapons = preload("res://scripts/weapons.gd")
 
 const Commanders = preload("res://scripts/commanders.gd")
 const COMMANDER_BUTTON := Rect2(53,125,150,160)
+var button_sound_regions: Array = []
 var commander_rng := RandomNumberGenerator.new()
 var chosen_commander := Commanders.DEFAULT
 var player_commander := Commanders.DEFAULT
@@ -11,10 +12,19 @@ var commander_draft := Commanders.DEFAULT
 var commander_selected := false
 var initial_commander_choice := false
 var frontend = preload("res://scripts/frontend.gd").new()
+var guided_tutorial = preload("res://scripts/guided_tutorial.gd").new()
 var master_volume := 0.8
 var fullscreen := false
 var joker_reminders := true
 var mode_tutorials := true
+var presentation_fx = preload("res://scripts/presentation_fx.gd").new()
+var menu_blur_texture: ImageTexture
+var menu_blur_open := false
+var table_swirl := true
+var table_backdrop: ColorRect
+var ui_text_scale := 1.3
+var crt_enabled := true
+var crt_overlay: ColorRect
 var screen_shake := true
 var gibs_enabled := true
 
@@ -39,7 +49,7 @@ const SURGE_BUTTON := Rect2(35,605,196,42)
 const REVIVE_BUTTON := Rect2(35,654,196,42)
 const PLAY_AREA := Rect2(290,140,840,512)
 const TYPE_COLORS := {"ICE":Color("9deaff"),"FIRE":Color("ff8d49"),"ENERGY":Color("6cdeff"),"BULLET":Color("f3d68f"),"ROCKET":Color("f18b79"),"MELEE":Color("c8cbb7"),"EVENT":Color("9dd3a1")}
-var font: FontFile = preload("res://assets/fonts/Tiny5.ttf")
+var font: FontFile = preload("res://assets/fonts/m6x11plus.ttf")
 var art = WadArt.new()
 var table = Table.new()
 var friendly: Array = [{},{},{},{}]
@@ -168,9 +178,15 @@ var player_director = DrawDirector.new()
 var cpu_director = DrawDirector.new()
 
 func _ready() -> void:
+	setup_crt.call_deferred()
+	presentation_fx.z_index = 90
+	add_child(presentation_fx)
 	ui_help.game = self
 	add_child(ui_help)
 	add_child(scenery_animation)
+	var tip_head=preload("res://scripts/tip_head.gd").new()
+	tip_head.game=self
+	add_child(tip_head)
 	rng.randomize()
 	commander_rng.randomize()
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -195,6 +211,7 @@ func _ready() -> void:
 	art.load_selected_pack("res://assets/daisy/manifest.json")
 	audio.monster_sounds = art.monster_sounds
 	audio.sounds = art.sounds
+	audio.load_presentation_sounds()
 	art.textures["CARMACK"] = [preload("res://assets/cards/carmack-head.png")]
 	art.textures["ROMERO"] = [preload("res://assets/cards/romero-head.png")]
 	for i in Cards.CATALOG_SIZE:
@@ -312,10 +329,16 @@ func hand_rect(index: int) -> Rect2:
 	return Rect2(720-84+(index-middle)*155,694+absf(index-middle)*5,168,210)
 
 func panel(rect: Rect2, color: Color, border: Color = Color("384140")) -> void:
+	if rect.size.x>=230 and rect.size.y>=60:
+		preload("res://scripts/hellatro_ui.gd").panel(self,rect,color.lightened(0.035),border.lightened(0.12))
+		return
 	draw_rect(rect, color)
 	draw_rect(rect, border, false, 1.0)
 
 func label_at(pos: Vector2, text: String, size := 16, color := INK) -> void:
+	if size>=24 and size<60 and text==text.to_upper() and text.length()<=70:
+		preload("res://scripts/hellatro_ui.gd").text(self,pos,text,size,color)
+		return
 	if size>=28 and text.to_upper()!=text.to_lower() and not art.font_glyphs.is_empty():
 		var title := text.to_upper()
 		var scale_value: float = minf(size/10.0,font.get_string_size(title,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x/maxf(1,battle_voice.width(title,1)))
@@ -329,31 +352,50 @@ func label_at(pos: Vector2, text: String, size := 16, color := INK) -> void:
 				x += (glyph.get_width()+1)*scale_value
 			else: x += 5*scale_value
 		return
-	draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 2, Color(0.015,0.02,0.02,color.a*0.8))
+	if color.get_luminance()>0.25:
+		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 2, Color(0.015,0.02,0.02,color.a*0.8))
 	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 func text_width(text: String, size: int) -> float:
 	return font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
 
+func readable_size(size: int) -> int:
+	return roundi(size*ui_text_scale)
+
 func button(rect: Rect2, text: String, active := true) -> void:
-	var hover := rect.has_point(get_global_mouse_position()) and not busy
-	panel(rect, Color("693c26") if hover and active else Color("1b2529"), ORANGE if active else Color("475150"))
-	ui_help.offer(rect,text,ui_help.button_help(text)+( " Currently unavailable." if not active else ""))
-	if active:
-		var glow := Color(1,0.55,0.2,0.12 if hover else 0.025)
-		draw_rect(rect.grow(3),glow,false,3)
-		var travel := fposmod(clock*75+rect.position.x,rect.size.x)
-		draw_line(rect.position+Vector2(travel,0),rect.position+Vector2(minf(rect.size.x,travel+35),0),Color(1,0.8,0.4,0.85 if hover else 0.25),2)
-		if hover:
-			for corner in [rect.position,rect.end]:
-				var direction: Vector2 = (rect.get_center()-corner).sign()
-				draw_line(corner,corner+Vector2(direction.x*15,0),Color("ffe5a1"),3)
-	var font_size := 18
-	while text_width(text,font_size) > rect.size.x-30 and font_size > 11:
-		font_size -= 1
-	label_at(rect.position + Vector2(15,rect.size.y/2+6), text, font_size, INK if active else MUTED)
+	var ui = preload("res://scripts/hellatro_ui.gd")
+	if text=="":
+		ui.panel(self,rect,Color("20343b"),Color("536f76"))
+		return
+	var label := text.to_upper()
+	var color := Color("39758c")
+	var primary := false
+	if label=="DRAW / PASS":
+		color=Color("b9852e")
+	elif label in ["VALUE","SORT"]:
+		color=Color("885db5")
+	elif label=="DAMAGE TYPE":
+		color=Color("358b75")
+	elif label.begins_with("SELL") or label.begins_with("REPLACE") or label=="QUIT":
+		color=Color("b64d50")
+	elif label.contains("OPTION") or label.contains("MENU") or label.begins_with("BACK") or label.begins_with("KEEP") or label.begins_with("CANCEL"):
+		color=Color("bb802b")
+	elif label.begins_with("PLAY") or label.begins_with("START") or label.begins_with("RESUME") or label.begins_with("ENTER") or label.begins_with("CONTINUE") or label.begins_with("CONFIRM") or label.begins_with("BUY") or label.begins_with("SELECT"):
+		color=Color("cc5448")
+		primary=true
+	elif label.contains("JOKER") or label.contains("GUIDE") or label.contains("COMBINATION") or label.contains("TUTORIAL"):
+		color=Color("8555ad")
+	elif label.contains("PACK") or label.contains("UPGRADE"):
+		color=Color("288da9")
+	elif label.contains("ON") or label.contains("EQUIPPED"):
+		color=Color("3c846d")
+	ui.action_button(self,rect,text,color,label.ends_with(" *"),active,primary)
 
 func _process(delta: float) -> void:
+	if modal=="guided_tutorial": guided_tutorial.tick(delta,self)
+	update_menu_blur()
+	if is_instance_valid(table_backdrop): table_backdrop.visible = table_swirl
+	scenery_animation.visible=not table_swirl
 	radio.update_context(self)
 	match_flair.tick(self,delta)
 	hell_meld.tick(self,delta)
@@ -383,14 +425,20 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 func _draw() -> void:
+	button_sound_regions.clear()
 	ui_help.reset()
 	# Keep the supplied pixel artwork intact and fill the viewport without stretching it.
 	# Animated scenery is drawn by the masked background layer behind the table.
-	draw_rect(Rect2(0,0,1440,940),Color(0.01,0.014,0.022,0.38))
-	match_flair.draw_toys(self)
+	draw_rect(Rect2(0,0,1440,940),Color(0.01,0.014,0.022,0.06 if table_swirl else 0.38))
+	if not table_swirl: match_flair.draw_toys(self)
 	for i in 16:
 		var mote := Vector2(fmod(i*137.0+sin(clock*0.25+i)*30,1440),fmod(i*83.0-clock*7+1880,940))
 		draw_circle(mote,1.3,Color(1,0.48,0.16,0.16))
+	if modal=="guided_tutorial":
+		battle_voice.visible=false
+		if is_instance_valid(hell_meld.result_sprite): hell_meld.result_sprite.visible=false
+		guided_tutorial.draw(self)
+		return
 	if modal=="radio":
 		radio.draw(self)
 		return
@@ -840,7 +888,7 @@ func card(rect: Rect2, id: int, unit: Dictionary = {}, chosen := false, offset :
 	var squad_burst := maxf(0,sin(fmod(clock,2.8)/2.8*PI)) if squad_playable else 0.0
 	angle += sin(clock*18)*(0.095 if squad_marked else 0.055)*squad_burst
 	var origin := rect.get_center() + offset - Vector2(0,lift+absf(sin(clock*9))*9*squad_burst)
-	draw_set_transform_matrix(preload("res://scripts/card_tilt.gd").pose(origin,local.x,hover,angle))
+	draw_set_transform_matrix(preload("res://scripts/card_tilt.gd").pose(origin,local.x,hover,angle,clock,id+rect.position.x*0.01,local.y))
 	var bounds := Rect2(-rect.size/2,rect.size)
 	var glow: Color = RARITY[data.rarity]
 	if data.rarity == 5 or data.level == 10:
@@ -974,6 +1022,17 @@ func drop_card(pos: Vector2) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouse:
 		event = make_input_local(event)
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode==KEY_ESCAPE:
+		audio.play("BL_cancel",-20)
+	if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+		for i in range(button_sound_regions.size()-1,-1,-1):
+			var region: Dictionary=button_sound_regions[i]
+			if region.rect.has_point(event.position):
+				if region.enabled: audio.play(region.get("sound","BL_button"),-20)
+				break
+	if modal=="guided_tutorial":
+		guided_tutorial.handle(self,event)
+		return
 	if modal=="radio":
 		radio.handle(self,event)
 		return
@@ -1304,6 +1363,9 @@ func load_view_setting() -> void:
 		mode_tutorials = bool(settings.get_value("presentation","mode_tutorials",true))
 		joker_reminders = bool(settings.get_value("presentation","joker_reminders",true))
 		screen_shake = bool(settings.get_value("presentation","screen_shake",true))
+		table_swirl = bool(settings.get_value("presentation","table_swirl",true))
+		ui_text_scale = clampf(float(settings.get_value("presentation","ui_text_scale",1.3)),1.0,1.5)
+		crt_enabled = bool(settings.get_value("presentation","crt_enabled",true))
 		gibs_enabled = bool(settings.get_value("presentation","gibs_enabled",true))
 	apply_options()
 
@@ -1317,6 +1379,9 @@ func save_view_setting() -> void:
 	settings.set_value("presentation","fullscreen",fullscreen)
 	settings.set_value("presentation","mode_tutorials",mode_tutorials)
 	settings.set_value("presentation","joker_reminders",joker_reminders)
+	settings.set_value("presentation","table_swirl",table_swirl)
+	settings.set_value("presentation","ui_text_scale",ui_text_scale)
+	settings.set_value("presentation","crt_enabled",crt_enabled)
 	settings.set_value("presentation","screen_shake",screen_shake)
 	settings.set_value("presentation","gibs_enabled",gibs_enabled)
 	settings.save("user://settings.cfg")
@@ -3311,6 +3376,7 @@ func draw_commanders() -> void:
 		label_at(Vector2(80,840),"The current match keeps its characters. Your selection applies when the next match starts.",18,MUTED)
 
 func apply_options() -> void:
+	if is_instance_valid(crt_overlay): crt_overlay.visible = crt_enabled
 	hell_meld.profile.apply_cursor()
 	AudioServer.set_bus_volume_db(0,linear_to_db(maxf(master_volume,0.001)))
 	AudioServer.set_bus_mute(0,master_volume<=0)
@@ -3318,9 +3384,57 @@ func apply_options() -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
 
 func menu_frame(rect: Rect2) -> void:
-	panel(rect,Color("0b1718"),Color("5e694f"))
-	var glow := 0.5+sin(clock*2)*0.15
-	draw_line(rect.position,rect.position+Vector2(rect.size.x,0),Color(1,0.52,0.18,glow),3)
-	for i in 5:
-		var x := fposmod(clock*45+i*241,rect.size.x)
-		draw_rect(Rect2(rect.position+Vector2(x,4),Vector2(24,2)),Color(1,0.74,0.3,0.35))
+	# Let the animated table remain visible around the actual controls.
+	var style := StyleBoxFlat.new()
+	style.bg_color=Color(0.12,0.13,0.15,0.20 if rect.size.x>1100 else 0.74)
+	style.border_color=Color(0.57,0.59,0.60,0.45)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	style.shadow_color=Color(0,0,0,0.25)
+	style.shadow_size=4
+	style.shadow_offset=Vector2(0,5)
+	draw_style_box(style,rect)
+	draw_line(rect.position+Vector2(13,4),rect.position+Vector2(rect.size.x-13,4),Color(1,1,1,0.12),2)
+
+func setup_crt() -> void:
+	table_backdrop = ColorRect.new()
+	table_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	table_backdrop.position = Vector2.ZERO
+	table_backdrop.size = Vector2(1440,940)
+	table_backdrop.z_index = -5
+	var paint_material := ShaderMaterial.new()
+	paint_material.shader = preload("res://assets/shaders/hellatro_table.gdshader")
+	table_backdrop.material = paint_material
+	add_child(table_backdrop)
+	table_backdrop.visible = table_swirl
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	add_child(layer)
+	crt_overlay = ColorRect.new()
+	crt_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crt_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var crt_material := ShaderMaterial.new()
+	crt_material.shader = preload("res://assets/shaders/crt.gdshader")
+	crt_overlay.material = crt_material
+	layer.add_child(crt_overlay)
+	crt_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	crt_overlay.visible = crt_enabled
+
+func update_menu_blur() -> void:
+	var m = hell_meld
+	var open_now: bool = modal in ["options","leave_match"] or (modal=="hell_meld" and (m.power_panel or m.guide or m.progression.recap_open or m.support.library or m.support.pending or m.progression.preview_pack>=0 or m.progression.upgrade_target>=0))
+	if open_now and not menu_blur_open and DisplayServer.get_name()!="headless":
+		var image := get_viewport().get_texture().get_image()
+		if image!=null and not image.is_empty():
+			var original := image.get_size()
+			# Downsample then reconstruct for a soft, cached menu-only blur.
+			image.resize(maxi(1,original.x/9),maxi(1,original.y/9),Image.INTERPOLATE_BILINEAR)
+			image.resize(original.x,original.y,Image.INTERPOLATE_BILINEAR)
+			menu_blur_texture = ImageTexture.create_from_image(image)
+	if not open_now: menu_blur_texture = null
+	menu_blur_open = open_now
+
+func draw_menu_backdrop() -> void:
+	if menu_blur_texture!=null:
+		draw_texture_rect(menu_blur_texture,Rect2(0,0,1440,940),false)
+	draw_rect(Rect2(0,0,1440,940),Color(0.015,0.035,0.04,0.68))

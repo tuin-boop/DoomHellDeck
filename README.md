@@ -8,19 +8,22 @@ Get the Windows ZIP from [Releases](https://github.com/tuin-boop/DoomHellDeck/re
 
 Provide your own **DOOM2.WAD** beside the EXE, or set `DOOM_WAD` to its location. The commercial IWAD is not included. The game also checks supported Steam installation paths.
 
-## Latest update: v0.8.0
+## Latest update: v0.9.0
 
-- Baby Doomguy rewards plays of two or more monsters all valued 1 or 2.
-- Marine Daisy unlocks Bunny Hop combinations: values 1, 3, 5 or 2, 4, 6.
-- Farmer Cacodemon rewards playing low-value monsters.
-- Named local high scores, randomized Joker portraits, and a New Run option.
-- Damage-type flushes now allow duplicate monsters.
-- New Joker variants, card backs, cursors, pack artwork, clearer tooltips and boss reminders.
-- Soundtrack volume controls and the Roblox soundtrack selection.
+- A 28-chapter guided Hellatro course with saved progress, hands-on exercises, animated cards and a 3D guide.
+- Larger, more readable menus, colourful buttons, a moving green background, CRT effects and subtle 3D card motion.
+- One Sort button switches between value and damage type; cards animate into their new order.
+- Draw / Pass uses a single click and refills low hands to three cards for both players.
+- Cards land left to right with matching flap sounds and score hits; music has a separate volume control.
+- Repeat Joker editions up to four levels with diminishing gains. Full Joker packs allow trades when all slots are occupied.
+- Suppression Squad: two Chaingunners plus one Shotgun Guy. God hints and CPU searches now include plays larger than six cards.
+- Clearer boss reminders, corrected button hit areas and CPU Helmet Doomguy artwork.
 
 ## Quick start
 
-Both modes offer short tutorials with looping visual examples. Skip them, disable automatic tutorials in Options or with “Don’t show again,” and reopen them with How to Play.
+Choose **How to Play** on the Hellatro menu card for the guided practice course. It covers combinations, extensions, drawing, Jokers, editions, shops, trades, bosses and progression. Lessons use a separate practice table; training progress is saved. You can retry, skip or revisit any chapter. Hell Deck retains its quick-start tutorial. Automatic tutorials can be switched off in Options.
+
+![Animated guided tutorial with the 3D guide](docs/screenshots/training.png)
 
 ![Mode selection](docs/screenshots/home.png)
 
@@ -80,7 +83,7 @@ Build decks, choose a commander, and fight across four lanes. Monsters have dama
 
 ## Run from source
 
-Open `project.godot` in **Godot 4.7.2** and press **F5**. This is a GDScript project; no C# SDK is required. Supply your own WAD as above. For Windows exports, install matching Godot export templates and use **Windows Share**.
+Open `project.godot` in **Godot 4.5.2** and press **F5**. This is a GDScript project; no C# SDK is required. Supply your own WAD as above. For Windows exports, install matching Godot export templates and use **Windows Share**.
 
 ## Tests and balance
 
@@ -104,7 +107,7 @@ godot --path . --script scripts/endless_ui_test.gd -- --balance-test
 
 This is an unofficial fan project, not affiliated with id Software, Bethesda, Nintendo, or people depicted on cards. Third-party names, characters, sprites, music, and illustrations belong to their respective owners. No blanket open-source license is asserted for those assets.
 
-Asset-specific source notes are retained under `assets/`. Joker and result illustrations were supplied for this project. Hell Radio includes synthesized Doom scores and selected Donkey Kong Country music. Commercial WAD files, local caches, and build tools are not included.
+Asset-specific source notes are retained under `assets/`. Joker and result illustrations were supplied for this project. Hell Radio includes synthesized Doom scores and selected Donkey Kong Country, Roblox and Balatro music. Presentation audio also includes sounds extracted from the locally installed Balatro copy; see the source notes under assets/presentation/. Commercial WAD files, local caches, and build tools are not included.
 
 Voxel gib source and attribution: [NashGore voxel notes](assets/gibs/SOURCE.txt).
 

@@ -18,7 +18,7 @@ const CARD_BACK = preload("res://assets/cards/hellatro-back.png")
 # One identity per classic monster. No rarity variants, weapons or hero cards.
 const POOL := [0,1,2,3,4,5,6,7,8,14,15,16,17,18,19,20,21]
 const JOKER := -1
-const GUIDE_PAGES := 36
+const GUIDE_PAGES := 37
 const TEAMS := [
 	{"name":"BOSS ALLIANCE","ids":[8,21,6]},
 	{"name":"HELL ROYALTY","ids":[6,16,7]},
@@ -28,6 +28,7 @@ const TEAMS := [
 	{"name":"SOUL COVEN","ids":[7,4,20]},
 	{"name":"HEAVY METAL","ids":[19,21,8]},
 	{"name":"FIRING SQUAD","ids":[1,3,15]},
+	{"name":"SUPPRESSION SQUAD","ids":[15,3,15],"rule":"Two Chaingunners + one Shotgun Guy: 35 points."},
 	{"name":"RESURRECTION CREW","ids":[7,17,4]},
 	{"name":"DEMON PACK","ids":[0,2,14]}
 ]
@@ -80,6 +81,10 @@ var modifier := -1
 var relic := -1
 var relic_used := [false,false]
 var drew_this_round := [false,false]
+const PLACE_TRAVEL := 0.18
+const PLACE_STAGGER := 0.08
+const PLACE_SETTLE := 0.16
+var audio_random := RandomNumberGenerator.new()
 var random := RandomNumberGenerator.new()
 var hands := [[],[]]
 var stock: Array = []
@@ -106,7 +111,13 @@ var pressed_card := -1
 var press_position := Vector2.ZERO
 var drag_position := Vector2.ZERO
 var drag_cards: Array = []
-const CENTER := Rect2(160,235,1120,300)
+const CENTER := Rect2(330,250,950,300)
+const PLAY_BUTTON := Rect2(380,885,160,48)
+const DRAW_BUTTON := Rect2(550,885,150,48)
+const SORT_BUTTON := Rect2(710,885,100,48)
+const GUIDE_BUTTON := Rect2(820,885,145,48)
+const CLEAR_BUTTON := Rect2(975,885,180,48)
+const RADIO_BUTTON := Rect2(1165,885,55,48)
 var guide := false
 var guide_page := 0
 var discovered := {}
@@ -117,7 +128,7 @@ const JOKER_BEAT := 1.4
 func reveal_duration() -> float:
 	return maxf(REVEAL_TIME,1.7+announcement.get("support_events",[]).size()*JOKER_BEAT+0.65)
 
-const DRAW_PILE := Vector2(80,410)
+const DRAW_PILE := Vector2(1350,420)
 var draw_flights: Array = []
 var sound_cues: Array = []
 var round_over := false
@@ -143,6 +154,10 @@ var flights: Array = []
 var banner := ""
 var banner_age := 99.0
 var round_scores := [0,0]
+var sort_mode := ""
+var sort_notice_age := 99.0
+var sort_age := 1.0
+var sort_origins: Array = []
 var lifts: Array = []
 
 var cpu_card_back := "hellatro"
@@ -169,8 +184,12 @@ func start(g) -> void:
 	cheat_hints = false
 	cheat_buffer = ""
 	hint_signature = ""
+	advice_signature = ""
+	advice_age = 99.0
+	advice_sound_cooldown = 0.0
 	hint_cards.clear()
 	random.randomize()
+	audio_random.randomize()
 	match_powers = true
 	route_offers.clear()
 	next_route.clear()
@@ -197,6 +216,10 @@ func start(g) -> void:
 	support.offer(self)
 
 func next_round() -> void:
+	sort_age = 1.0
+	sort_origins.clear()
+	sort_mode = ""
+	sort_notice_age = 99.0
 	break_used = [false,false]
 	round_start_scores = scores.duplicate()
 	round_intro = false
@@ -261,7 +284,7 @@ func next_round() -> void:
 	final_turn_age = 99.0
 	result_winner = -1
 	result_age = 0.0
-	message = "Drag a combination into the table, or draw a card to pass."
+	message = "Drag a combination into the table, or draw/refill to pass."
 
 static func card_data(id: int) -> Dictionary:
 	if id==JOKER: return {"name":"JOHN ROMERO", "art":"ROMERO", "cost":0,"type":"WILD"}
@@ -303,7 +326,9 @@ static func plain_pattern(ids: Array, required_kind := "") -> Dictionary:
 	if ids.size()==3 and types.get("BULLET",0)==2 and types.get("FIRE",0)==1:
 		candidates.append({"kind":"type","name":"CROSSFIRE","points":25})
 	for team in TEAMS:
-		if counts.size()==3 and team.ids.all(func(id): return counts.has(id)):
+		var required := {}
+		for id in team.ids: required[id]=int(required.get(id,0))+1
+		if counts.size()==required.size() and required.keys().all(func(id): return counts.get(id,0)>=required[id]):
 			candidates.append({"kind":"team","name":team.name+(" REINFORCED" if ids.size()>3 else ""),"points":35+15*(ids.size()-3)})
 	if counts.size()==1:
 		var n := ids.size()
@@ -376,11 +401,14 @@ func evaluate(owner: int, indices: Array, destination := -1) -> Dictionary:
 
 func best_move(owner: int) -> Dictionary:
 	var best := {"indices":[],"target":-1,"value":-1.0,"legal":[],"hints":{},"all":[]}
-	# Search up to six cards, including Double March.
-	search(owner,[],0,best)
+	# Group identical cards so large hands do not enumerate interchangeable copies.
+	var order: Array=range(hands[owner].size())
+	order.sort_custom(func(a,b): return hands[owner][a]<hands[owner][b] if hands[owner][a]!=hands[owner][b] else a<b)
+	search(owner,[],0,best,order)
 	return best
 
-func search(owner: int, indices: Array, first: int, best: Dictionary) -> void:
+func search(owner: int, indices: Array, first: int, best: Dictionary, order: Array) -> void:
+	indices.sort()
 	if not indices.is_empty():
 		for destination in ([-1] if melds.is_empty() else [0]):
 			var combo := evaluate(owner,indices,destination)
@@ -396,7 +424,10 @@ func search(owner: int, indices: Array, first: int, best: Dictionary) -> void:
 					card_names.append(label)
 				option.names = ", ".join(card_names)
 				best.all.append(option)
-			for index in indices:
+			var selected_ids: Array=[]
+			for index in indices: selected_ids.append(hands[owner][index])
+			for index in hands[owner].size():
+				if not hands[owner][index] in selected_ids: continue
 				if not best.legal.has(index): best.legal.append(index)
 				if cheat_hints and owner==0:
 					if not best.hints.has(index): best.hints[index] = []
@@ -407,8 +438,13 @@ func search(owner: int, indices: Array, first: int, best: Dictionary) -> void:
 				best.indices = indices.duplicate()
 				best.target = destination
 				best.value = value
-	if indices.size()==6: return
-	for i in range(first,hands[owner].size()): search(owner,indices+[i],i+1,best)
+	var tried := {}
+	for cursor in range(first,order.size()):
+		var index: int=order[cursor]
+		var id: int=hands[owner][index]
+		if tried.has(id): continue
+		tried[id]=true
+		search(owner,indices+[index],cursor+1,best,order)
 
 func play(owner: int, indices: Array, destination: int) -> bool:
 	if progression.active or support.pending or round_over or owner!=side: return false
@@ -433,7 +469,7 @@ func play(owner: int, indices: Array, destination: int) -> bool:
 		var id: int = hands[owner][index]
 		ids.append(id)
 		var slot := previous_count+ids.size()-1
-		flights.append({"id":id,"meld":landing_meld,"slot":slot,"from":(drag_position+Vector2((ids.size()-1)*28,0) if dragging else hand_center(index,hands[0].size())) if owner==0 else Vector2(720,145),"to":center_card(slot,landing_count),"age":-ids.size()*0.05})
+		flights.append({"id":id,"meld":landing_meld,"slot":slot,"from":(drag_position+Vector2((ids.size()-1)*28,0) if dragging else hand_center(index,hands[0].size())) if owner==0 else Vector2(720,145),"to":center_card(slot,landing_count),"age":-(ids.size()-1)*PLACE_STAGGER})
 	var sorted := indices.duplicate()
 	sorted.sort()
 	sorted.reverse()
@@ -464,9 +500,17 @@ func play(owner: int, indices: Array, destination: int) -> bool:
 	announcement.support_bonus = combo.support_bonus
 	discovered[combo.name] = true
 	banner_age = 0
-	cue("DSSGCOCK",0.12,-18)
+	for placed in ids.size():
+		cue("BL_card1" if audio_random.randi_range(0,1)==0 else "BL_card3",PLACE_TRAVEL+placed*PLACE_STAGGER,1.0)
+		cue("BL_multhit1" if audio_random.randi_range(0,1)==0 else "BL_multhit2",0.82+placed*0.10,-12)
+	for beat in combo.support_events.size():
+		cue("BL_coin"+str(1+mini(6,beat)),1.7+beat*JOKER_BEAT,-22)
+		var entry: Dictionary = combo.support_events[beat]
+		if str(entry.get("text","")).begins_with("VARIANT"): cue("BL_polychrome1",1.7+beat*JOKER_BEAT,-27)
+	if combo.gain>=65: cue("BL_timpani",1.45,-23)
+	cue("DSSGCOCK",0.12,-28)
 	if combo.kind in ["rainbow","team","type"]: cue("DSPLASMA" if combo.kind=="rainbow" else "DSFIRSHT",1.05,-20)
-	cue("DSBAREXP" if previous_count>0 or combo.gain>=65 else "DSPUNCH",0.72,-10 if combo.gain>=65 else -17)
+	cue("DSBAREXP" if previous_count>0 or combo.gain>=65 else "DSPUNCH",0.72,-20 if combo.gain>=65 else -26)
 	cue("DSGETPOW" if previous_count>0 else "DSITEMUP",1.45,-17)
 	message = ("YOU" if owner==0 else "CPU")+" played "+combo.name+"."
 	selected.clear()
@@ -478,18 +522,19 @@ func draw_one(owner: int) -> bool:
 	if progression.active or support.pending or round_over or side!=owner: return false
 	extension_chain = 0
 	progression.recap.draws[owner] += 1
-	var draw_count: int = support.on_draw(owner,stock.size())
+	var joker_draw: int = support.on_draw(owner,stock.size())
+	var refill: int=maxi(1,3-hands[owner].size())
+	var draw_count: int=mini(stock.size(),refill+joker_draw-1)
+	# The utility edition only activates if its extra card really existed.
+	if joker_draw==2: support.stats[owner].edition_draw_ready=draw_count>refill
 	drew_this_round[owner] = true
-	if draw_count==2 and stock.size()>1:
+	for i in draw_count:
 		hands[owner].append(stock.pop_back())
-		draw_flights.append({"owner":owner,"slot":hands[owner].size()-1,"id":hands[owner][-1],"age":-0.15})
-	if not stock.is_empty():
-		hands[owner].append(stock.pop_back())
-		draw_flights.append({"owner":owner,"slot":hands[owner].size()-1,"id":hands[owner][-1],"age":0.0})
-		cue("DSSGCOCK",0,-22)
-		cue("DSITEMUP",0.7,-22)
-		message = "You drew a monster and passed." if owner==0 else "CPU drew a monster and passed."
-		if draw_count==2: message = "Clown Pain Elemental: drew up to two monsters and passed."
+		draw_flights.append({"owner":owner,"slot":hands[owner].size()-1,"id":hands[owner][-1],"age":-i*0.12})
+		cue("BL_card1" if audio_random.randi_range(0,1)==0 else "BL_card3",0.70+i*0.12,1.0)
+	if draw_count>0:
+		message=("You drew %d card(s) and passed." if owner==0 else "CPU drew %d card(s) and passed.") % draw_count
+		if joker_draw==2 and draw_count>refill: message+=" Clown: +1 extra card."
 	else: message = "Stock empty. Turn passed."
 	if not melds.is_empty():
 		var ids: Array = melds[0].ids
@@ -556,6 +601,9 @@ func finish_round(winner: int, reason: String) -> void:
 		result_counts[result_winner] += 1
 
 var break_used := [false,false]
+var advice_signature := ""
+var advice_age := 99.0
+var advice_sound_cooldown := 0.0
 var break_age := 99.0
 const BREAK_BUTTON := Rect2(1140,290,230,45)
 const TOOLS_TAB := Rect2(1140,30,230,45)
@@ -584,16 +632,25 @@ func boss_advice() -> Array:
 func draw_boss_advice(g) -> void:
 	var lines := boss_advice()
 	if lines.is_empty() or tools_reveal>0.05: return
-	var center := Vector2(1250,112)
+	preload("res://scripts/hellatro_ui.gd").panel(g,Rect2(1135,95,250,150),Color(0.14,0.15,0.18,0.88),Color("656970"))
+	var center := Vector2(1260,120)
 	g.draw_set_transform(center,-0.055)
-	for heading in [{"text":"BOSS ROUND","y":0,"size":20,"color":Color("ffd177")},{"text":"AVOID THE PENALTY","y":24,"size":13,"color":Color("e5ebdf")}]:
+	if advice_age<1.8:
+		var fade: float=1.0-advice_age/1.8
+		for star in 14:
+			var point:=Vector2((-110 if star%2==0 else 110)+sin(star*2.4+advice_age*4)*6,-10+fposmod(star*23.0,125))
+			var radius: float=(2+3*maxf(0,sin(advice_age*8+star)))*fade
+			var tint:=Color(Color.from_hsv(fposmod(star*0.12+advice_age*0.3,1),0.4,1),fade)
+			g.draw_line(point-Vector2(radius,0),point+Vector2(radius,0),tint,2)
+			g.draw_line(point-Vector2(0,radius),point+Vector2(0,radius),tint,2)
+	for heading in [{"text":"BOSS ROUND","y":0,"size":23,"color":Color("ffd177")},{"text":"AVOID THE PENALTY","y":24,"size":15,"color":Color("e5ebdf")}]:
 		var width: float = g.font.get_string_size(heading.text,HORIZONTAL_ALIGNMENT_LEFT,-1,heading.size).x
 		var origin := Vector2(-width/2,heading.y)
 		g.draw_string_outline(g.font,origin,heading.text,HORIZONTAL_ALIGNMENT_LEFT,-1,heading.size,4,Color("081113"))
 		g.draw_string(g.font,origin,heading.text,HORIZONTAL_ALIGNMENT_LEFT,-1,heading.size,heading.color)
 	for row in lines.size():
 		var text: String = lines[row]
-		var size := 16 if row<2 else 14
+		var size := 18 if row<2 else 16
 		var x: float = -g.font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x/2
 		for i in text.length():
 			var letter := text.substr(i,1)
@@ -603,7 +660,7 @@ func draw_boss_advice(g) -> void:
 			g.draw_string(g.font,point,letter,HORIZONTAL_ALIGNMENT_LEFT,-1,size,tint)
 			x += g.font.get_string_size(letter,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
 	g.draw_set_transform(Vector2.ZERO)
-	g.ui_help.offer(Rect2(1130,90,250,145),"AVOID THE BOSS PENALTY",Rules.BOSSES[boss].rule+" You still need a legal combo. This hint follows your own plays.")
+	g.ui_help.offer(Rect2(1130,105,250,160),"AVOID THE BOSS PENALTY",Rules.BOSSES[boss].rule+" You still need a legal combo. This hint follows your own plays.")
 func draw_tools(g) -> void:
 	draw_boss_advice(g)
 	g.button(TOOLS_TAB,"TOOLS / PINNED" if tools_pinned else "TOOLS / HOVER")
@@ -654,6 +711,8 @@ func break_table(owner: int) -> bool:
 	cpu_wait = 1.0
 	return true
 func tick(g, delta: float) -> void:
+	sort_age = minf(1.0,sort_age+delta)
+	sort_notice_age+=delta
 	var pointer: Vector2 = g.get_global_mouse_position()
 	if not dragging and (TOOLS_TAB.has_point(pointer) or (tools_visible() and TOOLS_AREA.has_point(pointer))): tools_hover = 0.25
 	else: tools_hover = maxf(0,tools_hover-delta)
@@ -673,20 +732,33 @@ func tick(g, delta: float) -> void:
 		var before: float = support.draft_age
 		support.draft_age += delta
 		for i in support.offers.size():
-			if before<i*0.65+1 and support.draft_age>=i*0.65+1: g.audio.play("DSBDOPN" if support.offers[i] not in support.RARE else "DSGETPOW",-18)
+			if before<i*0.65+1 and support.draft_age>=i*0.65+1:
+				g.audio.play("BL_polychrome1" if int(support.VARIANT_TIER.get(support.offers[i],0))>=3 else "BL_holo1" if support.rarity(support.offers[i])!="COMMON" else "BL_card1",-22)
 		return
 	if support.library: return
 	if g.modal!="hell_meld": return
 	if guide or power_panel: return
 	if round_intro:
+		if boss>=0 and round_intro_age<=-4.5: g.audio.play("BL_gong",-23)
 		round_intro_age += delta
 		var beat := mini(4,int(round_intro_age/2.2))
 		if beat!=round_intro_beat:
 			round_intro_beat = beat
 			g.audio.play("DSGETPOW",-18)
+			if boss>=0 and beat==0: g.audio.play("BL_gong",-22)
 		if round_intro_age>=ROUND_INTRO_TIME: round_intro = false
 		return
-	var signature := str([hands[0],melds,side,round_over,cheat_hints,support.slots,support.stats,support.editions,support.drained,upgrades,modifier,relic,relic_used,drew_this_round,enhancements,mutation_last,round_scores,run.stage,boss])
+	advice_age+=delta
+	advice_sound_cooldown=maxf(0,advice_sound_cooldown-delta)
+	if boss>=0 and not round_over and tools_reveal<=0.05:
+		var next_advice: String=str([round_number,boss,boss_advice()])
+		if next_advice!=advice_signature:
+			advice_signature=next_advice
+			advice_age=0
+			if advice_sound_cooldown<=0:
+				g.audio.play("BL_highlight2",-20)
+				advice_sound_cooldown=3.0
+	var signature := str([hands[0],melds,side,round_over,cheat_hints,support.slots,support.stats,support.editions,support.edition_levels,support.drained,upgrades,modifier,relic,relic_used,drew_this_round,enhancements,mutation_last,round_scores,run.stage,boss])
 	if signature!=hint_signature:
 		hint_signature = signature
 		hint_cards = []
@@ -728,7 +800,7 @@ func tick(g, delta: float) -> void:
 		g.audio.play("DSGETPOW",-16)
 		if side==1: cpu_wait = maxf(cpu_wait,2.5)
 	for flight in flights: flight.age += delta
-	flights = flights.filter(func(f): return f.age<0.7)
+	flights = flights.filter(func(f): return f.age<PLACE_TRAVEL+PLACE_SETTLE)
 	if side==1 and not round_over and not guide and banner_age>=reveal_duration() and draw_flights.is_empty():
 		cpu_wait -= delta
 		if cpu_wait<=0:
@@ -747,12 +819,52 @@ func tick(g, delta: float) -> void:
 	if finished: g.ended = true
 
 func hand_center(index: int, count: int) -> Vector2:
-	var step := minf(135,1010.0/maxi(1,count-1))
+	var step := minf(135,880.0/maxi(1,count-1))
 	var x: float = (index-(count-1)/2.0)*step
-	return Vector2(720+x,770+pow(absf(x)/600,2)*28)
+	return Vector2(835+x,770+pow(absf(x)/600,2)*28)
+
+func sort_hand(mode: String) -> void:
+	if sort_age<0.75 or dragging or not draw_flights.is_empty(): return
+	var order: Array = range(hands[0].size())
+	var types := ["FIRE","BULLET","ENERGY","ROCKET","MELEE"]
+	order.sort_custom(func(a,b):
+		var ca: Dictionary = card_data(hands[0][a])
+		var cb: Dictionary = card_data(hands[0][b])
+		if hands[0][a]==JOKER or hands[0][b]==JOKER:
+			return hands[0][a]!=JOKER and hands[0][b]==JOKER
+		if mode=="type" and ca.type!=cb.type: return types.find(ca.type)<types.find(cb.type)
+		if ca.cost!=cb.cost: return ca.cost<cb.cost
+		if hands[0][a]!=hands[0][b]: return hands[0][a]<hands[0][b]
+		return a<b)
+	var old_hand: Array = hands[0].duplicate()
+	var old_selected: Array = selected.duplicate()
+	var old_lifts: Array = lifts.duplicate()
+	selected.clear()
+	lifts.clear()
+	sort_origins.clear()
+	for i in order.size():
+		var source: int = order[i]
+		hands[0][i] = old_hand[source]
+		sort_origins.append(hand_center(source,order.size()))
+		lifts.append(old_lifts[source] if source<old_lifts.size() else 0.0)
+		if old_selected.has(source): selected.append(i)
+	sort_age = 0.0
+	sort_mode = mode
+	sort_notice_age = 0.0
+	cue("BL_cardFan2",0.0,5.0)
+	for slide in 2:
+		cue("BL_cardSlide1" if audio_random.randi_range(0,1)==0 else "BL_cardSlide2",0.06+slide*0.16,1.0)
+	hint_signature = ""
+
+func sorted_card_center(index: int) -> Vector2:
+	var target := hand_center(index,hands[0].size())
+	if index>=sort_origins.size() or sort_age>=0.75: return target
+	var t := clampf((sort_age-index*0.015)/0.52,0,1)
+	var ease := 1-pow(1-t,3)
+	return (sort_origins[index] as Vector2).lerp(target,ease)+Vector2(0,-sin(t*PI)*24)
 
 func center_card(index: int, count: int) -> Vector2:
-	return Vector2(720+(index-(count-1)/2.0)*minf(145,880.0/maxi(1,count-1)),400)
+	return Vector2(805+(index-(count-1)/2.0)*minf(145,790.0/maxi(1,count-1)),410)
 
 func cancel_drag() -> void:
 	dragging = false
@@ -760,6 +872,7 @@ func cancel_drag() -> void:
 	drag_cards.clear()
 
 func hand_hit(pos: Vector2) -> int:
+	if sort_age<0.75: return -1
 	for i in range(hands[0].size()-1,-1,-1):
 		var center := hand_center(i,hands[0].size())-Vector2(0,float(lifts[i]) if i<lifts.size() else 0.0)
 		if Rect2(center-Vector2(77,105),Vector2(155,210)).has_point(pos): return i
@@ -768,7 +881,7 @@ func hand_hit(pos: Vector2) -> int:
 func draw_card(g, id: int, center: Vector2, size: Vector2, tilt := 0.0, chosen := false) -> void:
 	var local: Vector2 = (g.get_global_mouse_position()-center)/size
 	var hovered: bool = Rect2(center-size/2,size).has_point(g.get_global_mouse_position()) and not support.pending and not support.library and not power_panel
-	g.draw_set_transform_matrix(preload("res://scripts/card_tilt.gd").pose(center,local.x,hovered,tilt))
+	g.draw_set_transform_matrix(preload("res://scripts/card_tilt.gd").pose(center,local.x,hovered,tilt,g.clock,id+center.x*0.01,local.y))
 	var rect := Rect2(-size/2,size)
 	g.draw_style_box(card_style(chosen),rect)
 	var d: Dictionary = card_data(id)
@@ -810,10 +923,10 @@ func draw_card(g, id: int, center: Vector2, size: Vector2, tilt := 0.0, chosen :
 			var color := Color.from_hsv(fposmod(age*0.2+spark/20.0,1),0.8,1)
 			if id!=JOKER: color = Color("ffdf70") if enhancements[id]=="GILDED" else Color("6aeaff")
 			g.draw_rect(Rect2(point-size/2-Vector2(2,2),Vector2(4,4)),color)
-	var font_size := 16 if size.x>120 else 10
+	var font_size: int = g.readable_size(17) if size.x>120 else 12
 	while font_size>8 and g.font.get_string_size(d.name,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x>size.x-16: font_size -= 1
 	g.label_at(rect.position+Vector2(8,23),d.name,font_size,g.INK)
-	g.label_at(Vector2(-size.x/2+8,size.y/2-14),("WILD" if id==JOKER else "%d / %s" % [d.cost,d.type]),14 if size.x>120 else 9,g.TYPE_COLORS.get(d.type,Color("ffe594")))
+	g.label_at(Vector2(-size.x/2+8,size.y/2-14),("WILD" if id==JOKER else "%d / %s" % [d.cost,d.type]),g.readable_size(14) if size.x>120 else 11,g.TYPE_COLORS.get(d.type,Color("ffe594")))
 	if hovered: g.draw_line(rect.position+Vector2(5,3),rect.position+Vector2(size.x-5,3),Color(1,1,1,0.65),2)
 	g.draw_set_transform(Vector2.ZERO)
 
@@ -839,43 +952,43 @@ func draw(g) -> void:
 		if guide: draw_guide(g)
 		else: progression.draw(g,self)
 		return
-	g.draw_rect(Rect2(0,0,1440,940),Color(0.015,0.07,0.055,0.89))
-	g.label_at(Vector2(65,55),"HELLATRO",36,g.ORANGE)
-	if run.enabled:
-		g.label_at(Vector2(65,82),"RUN %d / BEST %d / CPU PRESSURE +%d PER PLAY" % [run.score(self),maxi(profile.best_run,run.score(self)),run.pressure()],15,Color("ffda68"))
-	g.label_at(Vector2(65,110),("STAGE %d / " % run.stage if run.enabled else "")+"ROUND %d / 5   WINS %d : %d" % [round_number,rounds[0],rounds[1]],19,g.INK)
+	if power_panel and round_over and upgrade_pending:
+		g.draw_menu_backdrop()
+		g.ui_help.reset()
+		preload("res://scripts/hellatro_ui.gd").routes(g,self)
+		return
+	g.draw_rect(Rect2(0,0,1440,940),Color(0.015,0.07,0.055,0.10))
+	preload("res://scripts/hellatro_ui.gd").text(g,Vector2(340,60),"THE TABLE",32,g.INK)
+	if run.enabled: g.label_at(Vector2(340,96),"CPU PRESSURE +%d / PLAY" % run.pressure(),20,Color("ffda68"))
 	if boss>=0:
-		var tint := Color.from_hsv(fmod(g.clock*0.12,1.0),0.55,1.0)
-		g.draw_rect(Rect2(65,123,450,32),Color(tint,0.14+sin(g.clock*3)*0.04))
-		g.draw_rect(Rect2(65,123,450,32),tint,false,2)
-		g.label_at(Vector2(75,146),"BOSS / "+Rules.BOSSES[boss].name,19,tint)
-		g.ui_help.offer(Rect2(65,123,450,32),Rules.BOSSES[boss].name,Rules.BOSSES[boss].rule+" Both players; before Joker bonuses.")
-	g.button(Rect2(1375,895,55,30),"F8")
+		var tint := Color.from_hsv(fmod(g.clock*0.12,1.0),0.5,1.0)
+		g.label_at(Vector2(340,143),"BOSS / "+Rules.BOSSES[boss].name,24,tint)
+		g.ui_help.offer(Rect2(330,115,420,38),Rules.BOSSES[boss].name,Rules.BOSSES[boss].rule+" Both players; before Joker bonuses.")
+	g.button(RADIO_BUTTON,"F8")
 	for i in hands[1].size():
 		if draw_flights.any(func(c): return c.owner==1 and c.slot==i): continue
 		draw_back(g,cpu_card(i),Vector2(56,82),0.0,cpu_card_back)
 	for i in 4 if not stock.is_empty() else 0:
 		draw_back(g,DRAW_PILE+Vector2(i*3,-i*4),Vector2(100,144))
-	g.label_at(Vector2(27,510),"%d LEFT" % stock.size(),16,g.INK)
-	g.label_at(Vector2(22,535),"DRAW / PASS",12,g.ORANGE)
-	g.label_at(Vector2(535,170),"CPU: %d CARDS / TURN %d OF 10" % [hands[1].size(),mini(10,turns[1]+1)],16,g.MUTED)
+	g.label_at(Vector2(1310,518),"%d LEFT" % stock.size(),16,g.INK)
+	g.label_at(Vector2(1303,543),"DRAW / PASS",12,g.ORANGE)
+	g.label_at(Vector2(660,140),"CPU: %d CARDS / TURN %d OF 10" % [hands[1].size(),mini(10,turns[1]+1)],16,g.MUTED)
 	if modifier>=0:
-		g.draw_rect(Rect2(174,177,870,24),Color(1.0,0.48,0.16,0.05+sin(age*2)*0.02))
-		g.draw_line(Vector2(174,200),Vector2(1044,200),Color(1.0,0.48,0.16,0.25+sin(age*2)*0.1),1)
-		g.label_at(Vector2(180,195),"ROUND: "+MODIFIERS[modifier].name+" / "+MODIFIERS[modifier].rule,15,g.ORANGE)
+		g.draw_rect(Rect2(330,172,770,28),Color(1.0,0.48,0.16,0.05+sin(age*2)*0.02))
+		g.draw_line(Vector2(330,203),Vector2(1100,203),Color(1.0,0.48,0.16,0.25+sin(age*2)*0.1),1)
+		g.label_at(Vector2(340,197),"ROUND: "+MODIFIERS[modifier].name+" / "+MODIFIERS[modifier].rule,21,g.ORANGE)
 	if relic>=0:
-		g.label_at(Vector2(180,220),RELICS[relic].name+" / "+RELICS[relic].rule,14,g.INK)
-		for owner in 2: draw_relic_status(g,owner,Rect2(740+owner*155,202,145,26))
-	g.draw_rect(CENTER,Color(0.06,0.14,0.11,0.45))
-	g.draw_rect(CENTER,Color("b9a777") if dragging else Color("40574b"),false,3 if dragging else 1)
+		g.label_at(Vector2(340,230),RELICS[relic].name+" / "+RELICS[relic].rule,20,g.INK)
+		for owner in 2: draw_relic_status(g,owner,Rect2(650+owner*155,151,145,19))
+	preload("res://scripts/hellatro_ui.gd").panel(g,CENTER,Color(0.04,0.12,0.12,0.23),Color("a8b69c") if dragging else Color(0.5,0.7,0.65,0.22))
 	if melds.is_empty():
-		g.label_at(Vector2(460,345),"DROP A COMBINATION HERE",26,g.MUTED)
-		g.label_at(Vector2(420,390),"Extend what is left, or draw and pass.",18,g.MUTED)
+		g.label_at(Vector2(535,365),"DROP A COMBINATION HERE",26,g.MUTED)
+		g.label_at(Vector2(510,410),"Extend what is left, or draw and pass.",18,g.MUTED)
 	else:
 		var meld: Dictionary = melds[0]
-		animated_combo_title(g,meld.name+" / "+str(meld.points)+" POINTS",Vector2(220,270),23,1.0,false)
+		animated_combo_title(g,meld.name+" / "+str(meld.points)+" POINTS",Vector2(355,285),23,1.0,false)
 		for i in meld.ids.size():
-			if flights.any(func(f): return f.slot==i and f.age<0.7): continue
+			if flights.any(func(f): return f.slot==i and f.age<PLACE_TRAVEL+PLACE_SETTLE): continue
 			var impact := clampf((banner_age-0.72)/0.38,0,1)
 			var shake := Vector2(sin(banner_age*85),cos(banner_age*69))*(1-impact)*9*float(g.screen_shake) if banner_age>=0.72 else Vector2.ZERO
 			var pose := celebration_pose(i,meld.ids.size())
@@ -883,15 +996,20 @@ func draw(g) -> void:
 	if not melds.is_empty() and melds[0].ids.has(JOKER):
 		var slot: int = melds[0].ids.find(JOKER)
 		var identity: int = melds[0].get("resolved_ids",melds[0].ids)[slot]
-		g.label_at(Vector2(180,558),"ROMERO PLAYS AS: "+card_data(identity).name,14,Color("ffe594"))
+		g.label_at(Vector2(340,575),"ROMERO PLAYS AS: "+card_data(identity).name,14,Color("ffe594"))
 	g.label_at(Vector2(1130,565),"DISCARDED: "+str(discarded.size()),14,g.MUTED)
-	g.label_at(Vector2(145,580),message.left(98),18,g.INK)
-	g.label_at(Vector2(145,610),"YOUR TURN %d / 10 / %d CARDS" % [mini(10,turns[0]+1),hands[0].size()] if side==0 else "CPU IS THINKING...",19,g.ORANGE)
-	g.label_at(Vector2(145,640),"Spot a pattern. Select cards and drag to commit. Consult the illustrated field guide.",17,g.INK)
+	if sort_notice_age<2.2:
+		var fade: float=clampf((2.2-sort_notice_age)/0.4,0,1)
+		var rise: float=4*(1-clampf(sort_notice_age/0.18,0,1))
+		g.label_at(Vector2(340,605+rise),"SORTED BY VALUE / LOW TO HIGH" if sort_mode=="value" else "SORTED BY DAMAGE TYPE / MATCHING TYPES TOGETHER",22,Color(Color("dab8ff") if sort_mode=="value" else Color("8ce9ce"),fade))
+	else:
+		g.label_at(Vector2(340,605),message.left(98),18,g.INK)
+	g.label_at(Vector2(340,641),"YOUR TURN %d / 10 / %d CARDS" % [mini(10,turns[0]+1),hands[0].size()] if side==0 else "CPU IS THINKING...",24,g.ORANGE)
+	g.label_at(Vector2(340,667),"Drag selected cards to play. Hover cards for details.",18,g.INK)
 	for i in hands[0].size():
 		if dragging and drag_cards.has(i): continue
 		if draw_flights.any(func(c): return c.owner==0 and c.slot==i): continue
-		var center := hand_center(i,hands[0].size())
+		var center := sorted_card_center(i)
 		if i<lifts.size(): center.y -= float(lifts[i])
 		var hint := hint_cards.has(i) and cheat_hints and side==0 and not round_over and banner_age>=reveal_duration() and draw_flights.is_empty()
 		var wiggle := sin(age*11+i*0.7) if hint else 0.0
@@ -906,20 +1024,22 @@ func draw(g) -> void:
 		var hovered := hand_hit(g.get_global_mouse_position())
 		if hint_combos.has(hovered):
 			offer_combo_hints(g,Rect2(hand_center(hovered,hands[0].size())-Vector2(85,135),Vector2(170,250)),hint_combos[hovered])
-	g.button(Rect2(65,890,225,40),"PLAY SELECTION",side==0 and not selected.is_empty() and not round_over and banner_age>=reveal_duration())
-	g.button(Rect2(310,890,190,40),"DRAW / PASS",side==0 and not round_over and draw_flights.is_empty() and banner_age>=reveal_duration())
-	g.button(Rect2(520,890,175,40),"SORT HAND")
-	g.button(Rect2(715,890,175,40),"FIELD GUIDE")
-	g.button(Rect2(910,890,175,40),"CLEAR SELECTION")
+	g.button(PLAY_BUTTON,"PLAY SELECTION",side==0 and not selected.is_empty() and not round_over and banner_age>=reveal_duration())
+	g.button(DRAW_BUTTON,"DRAW / PASS",side==0 and not round_over and draw_flights.is_empty() and banner_age>=reveal_duration())
+	g.button(SORT_BUTTON,"SORT",sort_age>=0.75 and not dragging and draw_flights.is_empty())
+	g.ui_help.offer(SORT_BUTTON,"SORT HAND","Click to alternate between value and damage type. Next: "+("DAMAGE TYPE" if sort_mode=="value" else "VALUE")+". Selected cards stay selected.")
+	g.button(GUIDE_BUTTON,"FIELD GUIDE")
+	g.button(CLEAR_BUTTON,"CLEAR SELECTION")
 	if cheat_hints:
 		g.label_at(Vector2(1135,610),"GOD HINTS / HOVER",14,Color("ffe594"))
 		offer_combo_hints(g,Rect2(1125,585,250,35),hint_all)
-	g.label_at(Vector2(1120,918),"STOCK: "+str(stock.size()),16,g.MUTED)
+	g.label_at(Vector2(1280,878),"STOCK: "+str(stock.size()),16,g.MUTED)
 	for flight in flights:
-		if flight.age<0 or flight.age>=0.7: continue
-		var t := smoothstep(0,1,clampf(flight.age/0.7,0,1))
-		var center: Vector2 = flight.from.lerp(flight.to,t)+Vector2(0,-sin(t*PI)*100)
-		draw_card(g,flight.id,center,Vector2(155,210).lerp(Vector2(145,205),t),sin(t*PI)*0.2,true)
+		if flight.age<0 or flight.age>=PLACE_TRAVEL+PLACE_SETTLE: continue
+		var t := 1-pow(1-clampf(flight.age/PLACE_TRAVEL,0,1),3)
+		var center: Vector2 = flight.from.lerp(flight.to,t)+Vector2(0,-sin(t*PI)*35)
+		var pop: float=1.0+0.10*sin(clampf((flight.age-PLACE_TRAVEL)/PLACE_SETTLE,0,1)*PI)
+		draw_card(g,flight.id,center,Vector2(155,210).lerp(Vector2(145,205),t)*pop,sin(t*PI)*0.09,true)
 	for card in clearing:
 		if card.age<0: continue
 		var t := smoothstep(0,1,clampf(card.age/0.7,0,1))
@@ -937,6 +1057,7 @@ func draw(g) -> void:
 			draw_card(g,card.id,center,size,-sin(progress*PI)*0.18,true)
 		else: draw_back(g,center,size,sin(progress*PI)*0.18,cpu_card_back if card.owner==1 else "")
 	effects.draw(g,self)
+	preload("res://scripts/hellatro_ui.gd").sidebar(g,self)
 	if banner_age<reveal_duration():
 		draw_combo_projectiles(g)
 		draw_announcement(g)
@@ -963,19 +1084,8 @@ func draw(g) -> void:
 
 func draw_final_turn(g) -> void:
 	if final_turn_owner<0 or final_turn_owner!=side or turns[side]!=9: return
-	var pulse := 0.65+0.35*sin(final_turn_age*7.0)
 	var accent := Color("ffd16c") if side==0 else Color("ff8957")
-	if final_turn_age<2.3:
-		var slide := 24.0*(1.0-clampf(final_turn_age/0.22,0.0,1.0))
-		var rect := Rect2(390,195-slide,660,92)
-		g.draw_rect(rect,Color("241b10"))
-		g.draw_rect(rect,Color(accent,pulse),false,3.0)
-		for i in 16:
-			g.draw_line(rect.position+Vector2(i*42,0),rect.position+Vector2(i*42+16,10),accent,3)
-		g.label_at(rect.position+Vector2(110,39),"YOUR FINAL TURN" if side==0 else "CPU FINAL TURN",28,accent)
-		g.label_at(rect.position+Vector2(130,70),"TURN 10 / MAKE THIS PLAY COUNT",16,g.INK)
-	else:
-		g.label_at(Vector2(520,220),"FINAL TURN / "+("YOU" if side==0 else "CPU"),20,accent)
+	g.draw_rect(Rect2(39,681,230,32),Color(accent,0.45+0.25*sin(final_turn_age*5)),false,2)
 
 func draw_result_frame(g, rect: Rect2) -> void:
 	var trim := Color("e9a344")
@@ -1013,6 +1123,7 @@ func draw_boss_reaction(g) -> void:
 	# Fit the entire monster inside the left column, with room for its horns/feet.
 	var arrival := 1.0-pow(1.0-clampf(result_age/0.9,0,1),3)
 	var top := lerpf(960.0,320.0,arrival)
+	preload("res://scripts/presentation_fx.gd").vortex(g,Vector2(720,380),250,g.clock,Color("e975ff"),1.0)
 	g.frontend.draw_monster(g,["BOSS","CYBR","FATT"][boss],Rect2(30,top,390,560))
 	if result_age<0.65: return
 	var box := Rect2(30,150,400,145)
@@ -1119,7 +1230,12 @@ func handle(g, event: InputEvent) -> void:
 			cancel_drag()
 		return
 	if power_panel:
-		if Rect2(600,790,240,50).has_point(pos):
+		if Rect2(35,738,238,63).has_point(pos): progression.recap_open = true; return
+		if Rect2(35,822,238,63).has_point(pos):
+			g.frontend.open(g)
+			g.modal = "options"
+			return
+		if Rect2(600,790,240,50).has_point(pos) and not (round_over and upgrade_pending):
 			power_panel = false
 		elif round_over and upgrade_pending:
 			for i in upgrade_offers.size():
@@ -1151,6 +1267,11 @@ func handle(g, event: InputEvent) -> void:
 				power_panel = true
 		elif Rect2(980,480,350,60).has_point(pos): g.frontend.open(g)
 		return
+	if Rect2(35,738,238,63).has_point(pos): progression.recap_open = true; return
+	if Rect2(35,822,238,63).has_point(pos):
+		g.frontend.open(g)
+		g.modal = "options"
+		return
 	if TOOLS_TAB.has_point(pos):
 		tools_pinned = not tools_pinned
 		tools_hover = 0.25
@@ -1164,18 +1285,18 @@ func handle(g, event: InputEvent) -> void:
 		elif tools_item_shown(2) and tools_item(2).has_point(pos): power_panel = true
 		elif tools_item_shown(3) and tools_item(3).has_point(pos): support.library = true
 		return
-	if Rect2(1375,895,55,30).has_point(pos): g.radio.open(g)
+	if RADIO_BUTTON.has_point(pos): g.radio.open(g)
 	elif side==0 and banner_age>=reveal_duration() and draw_flights.is_empty():
-		if Rect2(65,890,225,40).has_point(pos):
-			if not play(0,selected.duplicate(),-1): message = "No matching pattern. Check the field guide and try again."
-		elif Rect2(310,890,190,40).has_point(pos) or Rect2(20,325,120,220).has_point(pos):
-			draw_one(0)
-		elif Rect2(520,890,175,40).has_point(pos):
-			hands[0].sort()
-			selected.clear()
-		elif Rect2(715,890,175,40).has_point(pos):
+		if PLAY_BUTTON.has_point(pos):
+			if sort_age>=0.75 and not play(0,selected.duplicate(),-1): message = "No matching pattern. Check the field guide and try again."
+		elif DRAW_BUTTON.has_point(pos) or Rect2(DRAW_PILE-Vector2(55,80),Vector2(115,170)).has_point(pos):
+			if sort_age>=0.75:
+				draw_one(0)
+		elif SORT_BUTTON.has_point(pos):
+			sort_hand("type" if sort_mode=="value" else "value")
+		elif GUIDE_BUTTON.has_point(pos):
 			guide = true
-		elif Rect2(910,890,175,40).has_point(pos): selected.clear()
+		elif CLEAR_BUTTON.has_point(pos): selected.clear()
 		else:
 			pressed_card = hand_hit(pos)
 			press_position = pos
@@ -1267,16 +1388,17 @@ func draw_announcement(g) -> void:
 		g.label_at(position+Vector2(-70,145),("CPU " if announcement.owner==1 else "YOU ")+event.text,22,Color("ffe594"))
 
 func draw_guide(g) -> void:
+	g.draw_menu_backdrop()
 	var pages := [
 		{"title":"IDENTICAL MONSTERS", "ids":[0,0,0], "rule":"2+ copies of ONE monster. Add another copy to upgrade.", "path":"IMP MISCHIEF 10 > IMP PACK 30 > IMP INFERNO 60", "tip":"A pair invites your opponent to claim +20 with just one Imp."},
 		{"title":"TWO ARMIES", "ids":[0,0,2,2,2], "rule":"Two monster identities, at least TWO copies of each.", "path":"DOUBLE TROUBLE 25 > FULL HOUSE 45 > TWIN LEGIONS 65", "tip":"A pair can become two pairs. Four copies in either army: WAR COUNCIL."},
 		{"title":"DAMAGE TYPE FLUSHES", "ids":[0,0,18], "rule":"3+ cards with the SAME damage type. Duplicate monsters count.", "path":"SMALL FLUSH 20 > FLUSH 40 > FULL FLUSH 60 / then +20 per card", "tip":"Uses Type upgrades. Highest base score wins a new play; extensions keep the table family."},
 		{"title":"THE DEMON MARCH", "ids":[0,2,5,17], "rule":"3+ DIFFERENT monsters with consecutive printed costs.", "path":"DEMON MARCH 20 > HELL PARADE 40 > DOOM PROCESSION 60", "tip":"Add a cost at either end. Costs are ranks here, not energy payments."},
 		{"title":"APOCALYPSE", "ids":[0,1,2,5,8], "rule":"FIVE cards: one FIRE, BULLET, MELEE, ENERGY and ROCKET.", "path":"APOCALYPSE / 65 POINTS / A COMPLETE FIVE-CARD FINISH", "tip":"Extend with another complete set of five types for DOUBLE APOCALYPSE."},
-		{"title":"READ THE TABLE", "ids":[0,0,0,0], "rule":"Lead or extend a pattern, or draw and pass. Score only the increase.", "path":"SELECT > DRAG > REVEAL / NO AUTOMATIC HAND SOLVER", "tip":"Draw whenever you want: take one, clear the table and pass the turn."}
+		{"title":"READ THE TABLE", "ids":[0,0,0,0], "rule":"Lead or extend a pattern, or draw and pass. Score only the increase.", "path":"SELECT > DRAG > REVEAL / NO AUTOMATIC HAND SOLVER", "tip":"Draw whenever you want: take at least one card, refill to three if low, clear the table and pass."}
 	]
 	for team in TEAMS:
-		pages.append({"title":team.name,"ids":team.ids,"rule":"Play all THREE named monsters together: 35 points.","path":"Add copies of these members: +15 base points per extra card.","tip":"Only these three identities belong to this team. No substitutes."})
+		pages.append({"title":team.name,"ids":team.ids,"rule":team.get("rule","Play all THREE named monsters together: 35 points."),"path":"Add copies of these members: +15 base points per extra card.","tip":"Only the listed monsters belong to this team. Required duplicate copies must be present. No substitutes."})
 	pages.append({"title":"ROUND MODIFIERS","ids":[0,7,18],"rule":"One random rule per round, shared by BOTH players.","path":"FIRESTORM: +5 per new Fire card / ESCALATION: +8 per extension", "tip":"WAR BANDS: +10 per named-team play. Bonuses do not inflate table combo value."})
 	pages.append({"title":"TEMPORARY DOOM RELICS","ids":[],"rule":"Both sides receive the same relic, with ONE use each per round.","path":"BERSERK: first extension +15 / SOUL SPHERE: first 3+ card play +12", "tip":"LUCKY SHELL: draw, then play for +10. Automatic trigger; resets next round."})
 	pages.append({"title":"DOUBLE APOCALYPSE","ids":[1,8,14,16,7],"rule":"Add a SECOND complete set: one card of EACH damage type.","path":"APOCALYPSE 65 > DOUBLE APOCALYPSE 150 > x3 235", "tip":"Play all five together. Each complete added set scores +85 base points."})
@@ -1331,12 +1453,12 @@ func cue(key: String, delay: float, volume: float) -> void:
 	sound_cues.append({"key":key,"delay":delay,"volume":volume})
 
 func cpu_card(index: int) -> Vector2:
-	return Vector2(563+index*minf(38,480.0/maxi(1,hands[1].size())),96)
+	return Vector2(660+index*minf(32,220.0/maxi(1,hands[1].size())),75)
 
 func draw_back(g, center: Vector2, size: Vector2, tilt := 0.0, back_id := "") -> void:
 	var local: Vector2 = (g.get_global_mouse_position()-center)/size
 	var hover := Rect2(center-size/2,size).has_point(g.get_global_mouse_position())
-	g.draw_set_transform_matrix(preload("res://scripts/card_tilt.gd").pose(center,local.x,hover,tilt))
+	g.draw_set_transform_matrix(preload("res://scripts/card_tilt.gd").pose(center,local.x,hover,tilt,g.clock,center.x*0.01,local.y))
 	g.draw_style_box(card_style(false),Rect2(-size/2,size))
 	# Preserve the complete supplied artwork, fitting it inside the card border.
 	profile.draw_back(g,Rect2(-size/2+Vector2(2,2),size-Vector2(4,4)),back_id)
@@ -1484,7 +1606,7 @@ func make_routes() -> void:
 		cpu_route = random.randi_range(0,route_offers.size()-1)
 
 func route_choice_rect(index: int) -> Rect2:
-	return Rect2(175+index*365,490,350,205) if route_turn%2==1 else Rect2(175+index*365,275,350,420)
+	return Rect2(330+index*355,345,305,480)
 
 func route_help(index: int) -> String:
 	var route: Dictionary = route_offers[cpu_route if route_turn%2==1 and cpu_route>=0 else index]
@@ -1516,6 +1638,11 @@ func choose_upgrade(index: int) -> void:
 	support.offer(self)
 
 func draw_powers(g) -> void:
+	g.draw_menu_backdrop()
+	if round_over and upgrade_pending:
+		g.ui_help.reset()
+		preload("res://scripts/hellatro_ui.gd").routes(g,self)
+		return
 	g.draw_rect(Rect2(0,0,1440,940),Color(0,0,0,0.88))
 	g.ui_help.reset()
 	g.menu_frame(Rect2(120,80,1200,780))
@@ -1639,6 +1766,7 @@ func draw_round_intro(g) -> void:
 		for ring in 9:
 			var tint := Color.from_hsv(fmod(g.clock*0.12+ring*0.07,1.0),0.65,1.0)
 			g.draw_arc(Vector2(720,360),65+ring*22,g.clock+ring,g.clock+ring+TAU*0.85,48,Color(tint,0.45),3)
+		preload("res://scripts/presentation_fx.gd").vortex(g,Vector2(720,380),250,g.clock,Color("e975ff"),1.0)
 		g.frontend.draw_monster(g,["BOSS","CYBR","FATT"][boss],Rect2(635,265+sin(g.clock*2)*5,170,190))
 		centered_at(g,"BOSS ROUND %d" % round_number,Vector2(720,240),32,Color("ff7777"))
 		centered_at(g,Rules.BOSSES[boss].name,Vector2(720,485+sin(g.clock*5)*3),42,Color.from_hsv(fmod(g.clock*0.12,1.0),0.55,1.0))
@@ -1706,7 +1834,7 @@ func draw_relic_status(g, owner: int, rect: Rect2) -> void:
 	var glow: float = 0.1 if status=="USED" else 0.3+sin(age*3)*0.12
 	for ring in 3: g.draw_rect(rect.grow(ring*2),Color(tint,glow/(ring+2)),false,2)
 	g.draw_rect(rect,Color("13232a"))
-	g.label_at(rect.position+Vector2(7,rect.size.y*0.68),("YOU: " if owner==0 else "CPU: ")+status,11,tint)
+	g.label_at(rect.position+Vector2(7,rect.size.y*0.68),("YOU: " if owner==0 else "CPU: ")+status,14,tint)
 	g.ui_help.offer(rect,RELICS[relic].name,RELICS[relic].rule+". Once per player each round. "+status)
 
 func draw_round_power_reveal(g) -> void:
@@ -1738,7 +1866,7 @@ func draw_round_power_reveal(g) -> void:
 func offer_combo_hints(g, rect: Rect2, options: Array) -> void:
 	var ordered := options.duplicate()
 	ordered.sort_custom(func(a,b): return a.gain>b.gain)
-	var content: Array = [{"text":"Separate plays / highest score first. Scroll with mouse wheel. Rainbow = best score in your hand.","color":Color("a9b8bd")}]
+	var content: Array = [{"text":"Legal plays on the CURRENT table / highest score first. New teams need an empty table. Scroll with mouse wheel. Rainbow = best legal score.","color":Color("a9b8bd")}]
 	for option in ordered:
 		content.append({"text":("BEST / " if option.gain==hint_best_gain else "")+option.text+"\n"+option.names,"color":Color("e5ebdf"),"rainbow":option.gain==hint_best_gain})
 	if ordered.is_empty(): content.append({"text":"No legal play on the current table. Try Break the Table or draw/pass.","color":Color("ffc078")})

@@ -26,21 +26,6 @@ func bar_share(values: Array, owner: int) -> float:
 	return maxf(0,float(values[owner]))/total if total>0 else 0.0
 
 func draw(g,m) -> void:
-	var values: Array = round_values(m)
-	for owner in 2:
-		var x := 18 if owner==0 else 1325
-		var box := Rect2(x,570,98,260)
-		g.draw_rect(box,Color("190c10"))
-		g.draw_rect(box,Color("a44736"),false,2)
-		m.centered_at(g,"YOU" if owner==0 else "CPU",Vector2(x+49,594),18,g.INK)
-		m.centered_at(g,str(roundi(values[owner])),Vector2(x+49,632),28,g.ORANGE)
-		var h := 130*bar_share(values,owner)
-		g.draw_rect(Rect2(x+32,650,34,130),Color("341417"))
-		g.draw_rect(Rect2(x+32,780-h,34,h),Color("d72427"))
-		g.draw_line(Vector2(x+32,780-h),Vector2(x+66,780-h),Color("ff9175"),3)
-		m.centered_at(g,"ROUND",Vector2(x+49,809),12,g.MUTED)
-		if m.turns[owner]==9 and values[owner]<=values[1-owner]:
-			m.centered_at(g,"NEED +%d" % (int(values[1-owner]-values[owner])+1),Vector2(x+49,853),12,Color(1,0.3+0.2*sin(g.clock*6),0.2))
 	if m.announcement.is_empty(): return
 	var a: Dictionary = m.announcement
 	var t: float = m.banner_age-0.72

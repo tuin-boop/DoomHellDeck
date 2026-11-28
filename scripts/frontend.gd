@@ -94,11 +94,12 @@ func draw(g) -> void:
 	if g.hell_meld.profile.open:
 		g.hell_meld.profile.draw(g)
 		return
+	if g.modal in ["options","leave_match"]: g.draw_menu_backdrop()
 	g.draw_rect(Rect2(0,0,1440,940),Color(0.01,0.005,0.008,0.62))
 	g.button(Rect2(1140,30,230,45),"RADIO / F8")
 	g.label_at(Vector2(130,180),"DOOM",92,g.ORANGE)
 	g.label_at(Vector2(138,233),"HELL DECK",42,g.INK)
-	g.label_at(Vector2(140,272),"BUILD YOUR LEGION. CLAIM THE TABLE.",20,g.MUTED)
+	g.label_at(Vector2(140,272),"PICK YOUR CREW. CLAIM THE TABLE.",20,g.MUTED)
 	if g.modal=="mode_tutorial":
 		draw_tutorial(g)
 		return
@@ -119,10 +120,12 @@ func draw(g) -> void:
 		g.button(Rect2(700,465,505,60),"SCREEN SHAKE: "+("ON" if g.screen_shake else "OFF"))
 		g.button(Rect2(700,545,505,60),"FLYING GIBS: "+("ON" if g.gibs_enabled else "OFF"))
 		g.button(Rect2(700,625,505,55),"MODE TUTORIALS: "+("ON" if g.mode_tutorials else "OFF"))
-		g.label_at(Vector2(140,699),"Settings save automatically.",16,g.MUTED)
-		g.button(Rect2(140,705,505,60),"BACK")
+		g.button(Rect2(140,815,505,45),"CRT SCREEN: "+("ON" if g.crt_enabled else "OFF"))
+		g.button(Rect2(140,685,505,50),"TEXT SIZE: "+("STANDARD" if g.ui_text_scale<1.2 else "LARGE" if g.ui_text_scale<1.4 else "EXTRA LARGE"))
+		g.button(Rect2(140,745,505,55),"BACK")
 		g.button(Rect2(700,705,505,60),"HELLATRO CARD BACKS")
 		g.button(Rect2(700,785,505,55),"CURSOR COLLECTION")
+		g.button(Rect2(700,855,505,45),"SWIRLING TABLE: "+("ON" if g.table_swirl else "OFF"))
 	elif g.modal=="leave_match":
 		g.label_at(Vector2(140,370),"LEAVE THIS MATCH?",30,g.ORANGE)
 		g.label_at(Vector2(140,425),"Your Hellatro run will be saved. Resume it from the menu." if return_modal=="hell_meld" and g.hell_meld.run.enabled else "Leaving ends this match. You cannot resume it.",20,g.INK)
@@ -143,7 +146,12 @@ func draw(g) -> void:
 		for side in 2:
 			var x: float = 140+side*610
 			g.menu_frame(Rect2(x,365,550,405))
-			g.draw_rect(Rect2(x+8,373,534,210),Color("1b2423"))
+			var accent := Color("ec9270") if side==0 else Color("ad89e8")
+			g.draw_rect(Rect2(x+8,373,534,210),Color(0.16,0.17,0.19,0.45))
+			g.draw_rect(Rect2(x+10,585,530,5),accent)
+			for spark in 5:
+				var point:=Vector2(x+25+spark*104,385+sin(g.clock*1.5+spark)*4)
+				g.draw_circle(point,2,Color(accent,0.35))
 			for spark in 12:
 				var pos := Vector2(x+20+fposmod(spark*47.0,510),575-fposmod(g.clock*22+spark*29.0,185))
 				g.draw_rect(Rect2(pos,Vector2(2,4)),Color(1,0.35,0.05,0.35))
@@ -152,15 +160,15 @@ func draw(g) -> void:
 		draw_monster(g,"BOSS",Rect2(520,390,120,180))
 		for i in 3:
 			g.hell_meld.support.card(g,g.hell_meld,[43,41,44][i],Rect2(840+i*125,390+abs(i-1)*18,120,170),-1,false)
-		g.label_at(Vector2(170,615),"TACTICAL CARD BATTLES",23,g.ORANGE)
-		g.label_at(Vector2(170,649),"Build a deck. Command four lanes.",18,g.INK)
+		g.label_at(Vector2(170,615),"TACTICAL CARD BATTLES",28,Color("f5f2e9"))
+		g.label_at(Vector2(170,649),"Build a deck. Command four lanes.",18,Color("f5f2e9"))
 		g.button(Rect2(165,680,320,60),"PLAY HELL DECK")
 		g.button(Rect2(500,680,165,60),"HOW TO PLAY")
-		g.label_at(Vector2(780,615),"HELLATRO / COMBO CHAOS",23,g.ORANGE)
-		g.label_at(Vector2(780,649),"Win best-of-five stages. Keep going until defeated.",18,g.INK)
+		g.label_at(Vector2(780,615),"HELLATRO / COMBO CHAOS",28,Color("f5f2e9"))
+		g.label_at(Vector2(780,649),"Win best-of-five stages. Keep going until defeated.",18,Color("f5f2e9"))
 		g.button(Rect2(775,680,320,60),"RESUME HELLATRO" if g.hell_meld.run.available() else "PLAY HELLATRO")
 		g.hell_meld.profile.ensure_loaded()
-		g.label_at(Vector2(780,765),"BEST RUN %d / FURTHEST STAGE %d" % [g.hell_meld.profile.best_run,g.hell_meld.profile.highest_stage],15,g.ORANGE)
+		g.label_at(Vector2(780,765),"BEST RUN %d / FURTHEST STAGE %d" % [g.hell_meld.profile.best_run,g.hell_meld.profile.highest_stage],15,Color("f5f2e9"))
 		g.button(Rect2(775,795,235,55),"NEW RUN")
 		g.button(Rect2(1025,795,250,55),"HIGH SCORES")
 		g.button(Rect2(1110,680,165,60),"HOW TO PLAY")
@@ -199,6 +207,7 @@ func click(g,pos: Vector2) -> void:
 		elif Rect2(580,387,65,52).has_point(pos): g.master_volume = minf(1,g.master_volume+0.1)
 		elif Rect2(1060,387,65,52).has_point(pos): g.radio.set_volume(g.radio.volume-0.05)
 		elif Rect2(1140,387,65,52).has_point(pos): g.radio.set_volume(g.radio.volume+0.05)
+		elif Rect2(140,685,505,50).has_point(pos): g.ui_text_scale = 1.3 if g.ui_text_scale<1.2 else 1.5 if g.ui_text_scale<1.4 else 1.0
 		elif Rect2(140,465,505,60).has_point(pos): g.cinematic_enabled = not g.cinematic_enabled
 		elif Rect2(140,545,505,60).has_point(pos): g.fullscreen = not g.fullscreen
 		elif Rect2(140,625,505,55).has_point(pos): g.joker_reminders = not g.joker_reminders
@@ -206,8 +215,10 @@ func click(g,pos: Vector2) -> void:
 		elif Rect2(700,545,505,60).has_point(pos): g.gibs_enabled = not g.gibs_enabled
 		elif Rect2(700,625,505,55).has_point(pos): g.mode_tutorials = not g.mode_tutorials
 		elif Rect2(700,705,505,60).has_point(pos): g.hell_meld.profile.open = true
-		elif Rect2(140,705,505,60).has_point(pos): g.modal = "home"
+		elif Rect2(140,745,505,55).has_point(pos): g.modal = "home"
+		elif Rect2(140,815,505,45).has_point(pos): g.crt_enabled = not g.crt_enabled
 		elif Rect2(700,785,505,55).has_point(pos): cursors_open = true
+		elif Rect2(700,855,505,45).has_point(pos): g.table_swirl = not g.table_swirl
 		else: return
 		g.apply_options()
 		g.save_view_setting()
@@ -251,6 +262,9 @@ func select_mode(g, mode: int) -> void:
 	else: g.hell_meld.start(g)
 
 func open_tutorial(g, mode: int, launch: bool) -> void:
+	if mode==1:
+		g.guided_tutorial.open(g,launch)
+		return
 	tutorial_started_at = g.clock
 	tutorial_mode = mode
 	tutorial_page = 0
@@ -260,13 +274,13 @@ func open_tutorial(g, mode: int, launch: bool) -> void:
 
 const LESSONS := [
 	[
-		["BUILD YOUR LEGION", "Choose a built deck or random cards, then your hero.", "Monsters, weapons and hero powers work together.", "Hover cards to inspect their costs and abilities."],
-		["COMMAND FOUR LANES", "Drag a card from your hand into a lane to deploy it.", "Spend Souls on cards and watch the enemy lanes.", "Use damage types, resistances and squads to your advantage."],
-		["BREAK THE ENEMY", "Press Space to end your turn and resolve combat.", "Defeat the enemy commander to win the battle.", "Hover controls for help; Escape opens the menu."]
+		["PICK YOUR CREW", "Pick a saved deck, or try random cards. Then choose the hero you want to lead them.", "Your monsters do the fighting. Weapons and your hero can help them out.", "Hover a card whenever you want to check what it costs or what it does."],
+		["GET YOUR MONSTERS OUT THERE", "Drag a monster from your hand into one of your four lanes.", "Cards cost Souls to play. Keep an eye on what the enemy puts opposite you.", "Check damage types and resistances. Some monsters also work well together as a squad."],
+		["LET THEM FIGHT", "When you are ready, press Space. Your turn ends and the monsters fight.", "Bring the enemy commander down to win.", "Not sure what a button does? Hover it for help. Escape opens the menu."]
 	],
 	[
 		["MAKE A COMBINATION", "Select matching monsters, a March, or a named team.", "Drag your selection into the table to score points.", "The Field Guide shows every legal combination."],
-		["EXTEND OR DRAW", "Add compatible cards to the combo on the table to score again.", "Draw / Pass takes a card, clears the table and ends your turn.", "Each player has ten turns per round. Plan your last play!"],
+		["EXTEND OR DRAW", "Add compatible cards to the combo on the table to score again.", "Draw / Pass refills a low hand to three, clears the table and ends your turn.", "Each player has ten turns per round. Plan your last play!"],
 		["BUILD YOUR JOKER CREW", "Pick a free Joker each round while you have room. Maximum: five.", "Hold Space to inspect your Jokers. Their bonuses trigger automatically.", "Example: Tennis Pinky adds +10 for a one-card reply to an opponent-started combo."],
         ["WIN ROUNDS, THEN STAGES", "After both players take ten turns, the higher round score wins.", "Win three rounds to clear a stage. Round wins decide; points break ties.", "A round win adds 30 run-score points. Emptying your hand does not end the round."],
         ["CHOOSE YOUR ROUTE", "Your chosen combo family gains +5 on future plays for the rest of the run.", "Mutation and relic affect BOTH players for the next round only.", "Route control alternates. You and CPU always choose your own combo upgrades."],

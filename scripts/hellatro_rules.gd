@@ -70,11 +70,14 @@ static func special_pattern(m, owner: int, ids: Array, required_kind: String) ->
 	if m.support.has(owner,48) and counts.has(0):
 		for team in m.TEAMS:
 			if team.ids.has(0): continue
-			var present := 0
-			for id in team.ids:
-				if counts.has(id): present += 1
-			if present==2 and counts.size()==3:
-				candidates.append({"rule_joker":48,"name":team.name+" / RECRUITED","kind":"team","points":35+15*(ids.size()-3)})
+			for replaced in team.ids.size():
+				var members: Array=team.ids.duplicate()
+				members[replaced]=0
+				var required := {}
+				for id in members: required[id]=int(required.get(id,0))+1
+				if counts.size()==required.size() and required.keys().all(func(id): return copies.get(id,0)>=required[id]):
+					candidates.append({"rule_joker":48,"name":team.name+" / RECRUITED","kind":"team","points":35+15*(ids.size()-3)})
+					break
 	if m.support.has(owner,49) and counts.size()==ids.size() and types.size()==2:
 		if types.values().max()==ids.size()-1:
 			candidates.append({"rule_joker":49,"name":"PRISM GATHERING","kind":"type","points":20+20*(ids.size()-3)})

@@ -1,0 +1,2 @@
+Sounds extracted from the locally installed Balatro. Original filenames retained.
+Visual effects are implemented for Godot in scripts/presentation_fx.gd and joker_editions.gd.

@@ -56,3 +56,33 @@ static func draw(g, bounds: Rect2, edition: int, time: float) -> void:
 				var angle: float = time*0.6+i*TAU/9
 				var p := bounds.get_center()+Vector2(cos(angle)*bounds.size.x*0.43,sin(angle)*bounds.size.y*0.43)
 				g.draw_circle(p,2,Color(color,0.8))
+
+# Translucent treatments sit behind portraits and labels for legibility.
+static func surface(g, bounds: Rect2, edition: int, time: float) -> void:
+	if edition<=0 or edition>=DATA.size(): return
+	var area := bounds.grow(-7)
+	var tint := Color(DATA[edition][2])
+	if edition in [2,3,4,7]:
+		for band in 12:
+			var y := area.position.y+area.size.y*float(band)/12
+			var hue := fposmod(time*0.09+band*0.065,1.0)
+			var color := Color.from_hsv(hue,0.6,1.0) if edition==4 else tint
+			var shine := pow(maxf(0,sin(time*1.5+band*0.45)),8)
+			g.draw_rect(Rect2(area.position.x,y,area.size.x,area.size.y/12+1),Color(color,0.025+shine*0.12))
+		var sweep := fposmod(time*0.18,1.0)
+		var x := area.position.x+sweep*area.size.x
+		g.draw_line(Vector2(x,area.position.y),Vector2(x,area.end.y),Color(tint,0.17),3)
+	elif edition==8:
+		g.draw_rect(area,Color("080514"))
+		preload("res://scripts/presentation_fx.gd").vortex(g,area.get_center(),area.size.x*0.48,time,Color("d4a3ff"),1.0)
+	elif edition==6:
+		for i in 9:
+			var x := area.position.x+area.size.x*(i+0.5)/9
+			var height := 6+(sin(time*3+i)*0.5+0.5)*area.size.y*0.2
+			g.draw_colored_polygon(PackedVector2Array([Vector2(x-5,area.end.y),Vector2(x+sin(time*2+i)*5,area.end.y-height),Vector2(x+5,area.end.y)]),Color(tint,0.12))
+	elif edition==5:
+		for i in 5:
+			var y := area.position.y+fposmod(time*18+i*53,area.size.y)
+			g.draw_arc(Vector2(area.get_center().x,y),area.size.x*0.35,0.2,2.9,20,Color(tint,0.10),2)
+	else:
+		g.draw_rect(area,Color(tint,0.035))

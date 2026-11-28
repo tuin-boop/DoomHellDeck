@@ -1,9 +1,25 @@
 extends RefCounted
 const Editions = preload("res://scripts/joker_editions.gd")
+const HELMET_TEXTURE = preload("res://assets/jokers/helmet_doomguy.tres")
 var editions := [{},{}]
+var edition_levels := [{},{}]
+const MAX_EDITION_LEVEL := 4
 var offer_editions := {}
 func edition_of(owner: int, id: int) -> int:
 	return int(editions[owner].get(id,0)) if owner>=0 else 0
+func edition_level(owner: int, id: int) -> int:
+	return int(edition_levels[owner].get(id,1)) if edition_of(owner,id)>0 else 0
+func can_upgrade(owner: int, id: int, edition: int) -> bool:
+	return edition_of(owner,id)!=edition or edition_level(owner,id)<MAX_EDITION_LEVEL
+func upgrade_edition(owner: int, id: int, edition: int) -> bool:
+	if edition<=0 or not has(owner,id) or not can_upgrade(owner,id,edition): return false
+	var level: int=edition_level(owner,id)+1 if edition_of(owner,id)==edition else 1
+	editions[owner][id]=edition
+	edition_levels[owner][id]=level
+	return true
+static func edition_strength(level: int) -> float:
+	return 2.0-pow(0.5,maxi(0,level-1))
+
 
 # Stable IDs also name optional assets/jokers/<id>.png illustrations.
 const DATA := [
@@ -25,7 +41,7 @@ const DATA := [
 	["astronaut_lost_soul", "ASTRONAUT LOST SOUL", "+20 when you play or extend Apocalypse."],
 	["electric_arachnotron", "ELECTRIC ARACHNOTRON", "+5 per Charged monster played, including when starting a combination."],
 	["berserker_doomguy", "BERSERKER DOOMGUY", "Multiply your tenth-turn scoring play by 1.5, rounding down. Draw/pass gets no bonus."],
-	["clown_pain_elemental", "CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws two monsters instead of one, if available."],
+	["clown_pain_elemental", "CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws one extra monster beyond the normal refill, if available."],
 	["rockstar_imp", "ROCKSTAR IMP", "+10 when your combo family differs from your previous scoring play this round. No bonus on your first play."],
 	["uac_coffee", "UAC COFFEE", "Your first scoring play each round gains +10."],
 	["blue_keycard", "BLUE KEYCARD", "+10 when you extend the combo on the table by playing exactly one card."],
@@ -135,10 +151,10 @@ const DATA := [
 	["berserker_doomguy", "ELITE BERSERKER DOOMGUY", "Multiply your tenth-turn scoring play by 1.5, rounding down. Draw/pass gets no bonus. When its ability activates after you change combo type: +5."],
 	["berserker_doomguy", "EXALTED BERSERKER DOOMGUY", "Multiply your tenth-turn scoring play by 1.5, rounding down. Draw/pass gets no bonus. When its ability activates while behind in round points: +8."],
 	["berserker_doomguy", "ETERNAL BERSERKER DOOMGUY", "Multiply your tenth-turn scoring play by 1.5, rounding down. Draw/pass gets no bonus. When its ability activates with at least 3 new cards: +12."],
-	["clown_pain_elemental", "VETERAN CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws two monsters instead of one, if available. When its ability activates on an extension: +3."],
-	["clown_pain_elemental", "ELITE CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws two monsters instead of one, if available. When its ability activates after you change combo type: +5."],
-	["clown_pain_elemental", "EXALTED CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws two monsters instead of one, if available. When its ability activates while behind in round points: +8."],
-	["clown_pain_elemental", "ETERNAL CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws two monsters instead of one, if available. When its ability activates with at least 3 new cards: +12."],
+	["clown_pain_elemental", "VETERAN CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws one extra monster beyond the normal refill, if available. When its ability activates on an extension: +3."],
+	["clown_pain_elemental", "ELITE CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws one extra monster beyond the normal refill, if available. When its ability activates after you change combo type: +5."],
+	["clown_pain_elemental", "EXALTED CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws one extra monster beyond the normal refill, if available. When its ability activates while behind in round points: +8."],
+	["clown_pain_elemental", "ETERNAL CLOWN PAIN ELEMENTAL", "Your first draw/pass each round draws one extra monster beyond the normal refill, if available. When its ability activates with at least 3 new cards: +12."],
 	["rockstar_imp", "VETERAN ROCKSTAR IMP", "+10 when your combo family differs from your previous scoring play this round. No bonus on your first play. When its ability activates on an extension: +3."],
 	["rockstar_imp", "ELITE ROCKSTAR IMP", "+10 when your combo family differs from your previous scoring play this round. No bonus on your first play. When its ability activates after you change combo type: +5."],
 	["rockstar_imp", "EXALTED ROCKSTAR IMP", "+10 when your combo family differs from your previous scoring play this round. No bonus on your first play. When its ability activates while behind in round points: +8."],
@@ -392,6 +408,7 @@ var drawer_grace := [0.0,0.0]
 
 func reset() -> void:
 	editions = [{},{}]
+	edition_levels = [{},{}]
 	offer_editions.clear()
 	player_drawer_open = false
 	last_table_family = ""
@@ -671,7 +688,7 @@ func score(m, owner: int, ids: Array, combo: Dictionary, extension: bool, commit
 		edition_context.activated = activations.has(effect_id(id))
 		edition_context.host_bonus = activations.get(effect_id(id),0)
 		if effect_id(id)==3 and not commit: edition_context.host_bonus = 20
-		var extra := Editions.bonus(edition,edition_context)
+		var extra := int(ceil(Editions.bonus(edition,edition_context)*edition_strength(edition_level(owner,id))))
 		if effect_id(id)==3 and not commit: extra = int(round(extra*0.25))
 		if extra>0:
 			total += extra
@@ -749,7 +766,7 @@ func portrait_pose(id: int, time: float, width: float) -> Transform2D:
 	var offset := Vector2(sin(time*57.0)+sin(time*83.0)*0.45,cos(time*67.0)*0.65)*width*0.018
 	return Transform2D(sin(time*49.0)*0.045,offset)
 
-func card(g, m, id: int, rect: Rect2, owner := -1, interactive := true, edition_override := -1) -> void:
+func card(g, m, id: int, rect: Rect2, owner := -1, interactive := true, edition_override := -1, level_override := -1) -> void:
 	var edition: int = edition_override if edition_override>=0 else (edition_of(owner,id) if owner>=0 else int(offer_editions.get(id,0)) if pending else 0)
 	var mouse: Vector2 = g.get_global_mouse_position()
 	var local: Vector2 = (mouse-rect.get_center())/rect.size
@@ -758,13 +775,14 @@ func card(g, m, id: int, rect: Rect2, owner := -1, interactive := true, edition_
 	if owner>=0: pulse = maxf(0,1-(m.age-float(pulses[owner].get(id,-99)))/0.8)
 	var center := rect.get_center()+Vector2(local.x*7 if hover else 0,0)
 	# Signed side lean reverses across the centre; no mouse-height tilt.
-	var card_transform := preload("res://scripts/card_tilt.gd").pose(center,local.x,hover)
+	var card_transform := preload("res://scripts/card_tilt.gd").pose(center,local.x,hover,0.0,g.clock,id+rect.position.x*0.01,local.y)
 	g.draw_set_transform_matrix(card_transform)
 	var bounds := Rect2(-rect.size/2,rect.size)
 	for depth in range(5,0,-1):
 		g.draw_style_box(m.card_style(false),Rect2(bounds.position+Vector2(depth*(-signf(local.x) if hover and absf(local.x)>0.05 else 1.0),depth*1.5),bounds.size))
 	draw_card_background(g,m,id,bounds,hover or pulse>0)
-	var font_size := 18 if rect.size.x>=180 else maxi(7,roundi(rect.size.x*0.085))
+	Editions.surface(g,bounds,edition,m.age)
+	var font_size: int = g.readable_size(18) if rect.size.x>=180 else maxi(10,roundi(rect.size.x*0.12))
 	var padding := minf(14,rect.size.x*0.065)
 	var title_width := rect.size.x-padding*2
 	var lines: Array[String] = []
@@ -782,7 +800,7 @@ func card(g, m, id: int, rect: Rect2, owner := -1, interactive := true, edition_
 		g.label_at(bounds.position+Vector2(padding,8+font_size+row*(font_size+4)),lines[row],font_size,g.INK)
 	var has_guide_link: bool = interactive and "named team" in DATA[id][2].to_lower()
 	var link_height := 24.0 if has_guide_link else 0.0
-	var footer_size := 13 if rect.size.x>=180 else maxi(6,roundi(rect.size.x*0.06))
+	var footer_size: int = g.readable_size(13) if rect.size.x>=180 else maxi(9,roundi(rect.size.x*0.07))
 	var status_text := progress(owner,id) if owner>=0 else ""
 	if status_text in ["PASSIVE","COMMON"]: status_text = ""
 	var footer_height := (82.0 if rect.size.y>=230 else 58.0) if edition>0 else (48.0 if status_text!="" else 30.0)
@@ -816,7 +834,7 @@ func card(g, m, id: int, rect: Rect2, owner := -1, interactive := true, edition_
 		g.draw_rect(Rect2(point,Vector2.ONE*(2 if rect.size.x<100 else 3)),Color(tint,brightness))
 	var art_id: int = {47:6,48:14,49:16,50:2,51:2,52:22,53:22,54:28,55:28}.get(base_id(id),base_id(id))
 	var path: String = "res://assets/jokers/"+DATA[art_id][0]+".png"
-	if base_id(id)==57: path = "res://assets/jokers/helmet_doomguy.tres"
+	if base_id(id)==57: art[id] = HELMET_TEXTURE
 	if base_id(id)==25 and not art.has(id) and not g.art.textures.get("AMMO",[]).is_empty(): art[id] = g.art.textures["AMMO"][0]
 	if not art.has(id): art[id] = load(path) if ResourceLoader.exists(path) else null
 	if art[id]!=null:
@@ -879,6 +897,9 @@ func card(g, m, id: int, rect: Rect2, owner := -1, interactive := true, edition_
 		g.draw_rect(Rect2(sheen_x-rect.size.x*0.07,-rect.size.y/2+23,rect.size.x*0.14,rect.size.y-46),Color(1,1,1,0.06))
 		g.draw_line(bounds.position+Vector2(5,3),bounds.position+Vector2(rect.size.x-5,3),Color(1,1,1,0.8),3)
 	Editions.draw(g,bounds,edition,time)
+	var shown_level: int=level_override if level_override>=0 else edition_level(owner,id) if owner>=0 else 1
+	if shown_level>1:
+		g.label_at(Vector2(bounds.end.x-34,bounds.end.y-18),"L%d" % shown_level,12,Color("ffe7a2"))
 	if has_guide_link:
 		var link := Rect2(Vector2(bounds.position.x+7,bounds.end.y-footer_height-link_height),Vector2(rect.size.x-14,22))
 		g.draw_rect(link,Color("13272c"))
@@ -905,8 +926,8 @@ func tooltip_sections(id: int, owner: int, edition: int) -> Array:
 		var rule: String = ["","When this Joker triggers on an extension: +3.","When this Joker triggers: add 30% of its bonus, rounded up (max +6).","When this Joker triggers: +2 per card you add (max +6).","When this Joker triggers after you change combo family: +4.","When this Joker triggers while you are behind in round points: +4.","When this Joker triggers: +2 per Fire card you add (max +6).","When this Joker triggers with exactly 2 cards you add: +4.","When this Joker triggers with 4 or more cards you add: +6."][edition]
 		if id==13 and edition==7: rule = "When Revenant Boxer triggers with 2 cards, add +4."
 		if edition==2 and effect_id(id) in [5,18,47,48,49,280]: rule = "When this Joker's special ability triggers: +6."
-		result.append({"text":Editions.DATA[edition][0]+" UPGRADE\n"+rule,"color":Color(Editions.DATA[edition][2])})
-		if id==13 and edition==7: result.append({"text":"TOTAL: +16 points","color":Color("ffda68")})
+		result.append({"text":Editions.DATA[edition][0]+" UPGRADE\n"+rule+((" Level %d: %.1f%% of this effect (rounded up)." % [edition_level(owner,id),100*edition_strength(edition_level(owner,id))]) if owner>=0 and edition_level(owner,id)>1 else ""),"color":Color(Editions.DATA[edition][2])})
+		if id==13 and edition==7 and (owner<0 or edition_level(owner,id)==1): result.append({"text":"TOTAL: +16 points","color":Color("ffda68")})
 		if effect_id(id)==18: result.append({"text":"The extra draw readies this upgrade for your next scoring play this round.","color":Color("b4c5ca")})
 	if owner>=0:
 		var state := progress(owner,id)
@@ -936,6 +957,7 @@ func draw(g,m) -> void:
 	if not pending and not library: return
 	g.draw_rect(Rect2(0,0,1440,940),Color(0,0,0,0.94))
 	g.ui_help.reset()
+	g.draw_menu_backdrop()
 	g.menu_frame(Rect2(110,65,1220,820))
 	g.label_at(Vector2(155,120),"CHOOSE A SUPPORT JOKER" if pending else "JOKER COLLECTION / %d TYPES" % BASE_IDS.size(),28,g.ORANGE)
 	g.label_at(Vector2(155,160),"Base Jokers only. Hidden variants can appear during runs; deeper stages improve your chances.",17,g.INK)
@@ -949,6 +971,8 @@ func draw(g,m) -> void:
 				g.label_at(box.position+Vector2(55,160),"UAC",40,g.INK)
 				g.label_at(box.position+Vector2(38,215),rarity(offers[i]),18,rarity_color(offers[i]))
 			else:
+				var rarity_tier: int = int(VARIANT_TIER.get(offers[i],0))
+				if rarity(offers[i])!="COMMON": preload("res://scripts/presentation_fx.gd").reveal(g,Rect2(260+i*335,200,230,335),draft_age-i*0.65-1.0,rarity_color(offers[i]),rarity_tier>=3)
 				card(g,m,offers[i],Rect2(260+i*335,200,230,335))
 				var burst := clampf(1-(draft_age-i*0.65-1)/0.6,0,1)
 				g.draw_rect(Rect2(260+i*335,200,230,335),Color(rarity_color(offers[i]),burst*0.35))
@@ -1030,11 +1054,11 @@ func update_drawers(mouse: Vector2, delta: float, enabled: bool) -> void:
 func drawer_rect(owner: int) -> Rect2:
 	if owner==0:
 		var width := maxf(230,slots[0].size()*163+12)
-		return Rect2(720-width/2,530+410*pow(1-drawer[0],3),width,255)
+		return Rect2(835-width/2,530+410*pow(1-drawer[0],3),width,255)
 	return Rect2(310,153+20*(1-drawer[1]),820,255)
 
 func drawer_tab(owner: int) -> Rect2:
-	return Rect2(555,805,330,38) if owner==0 else Rect2(800,115,250,38)
+	return Rect2(670,825,330,38) if owner==0 else Rect2(910,80,220,38)
 
 func slot_rect(owner: int, slot: int) -> Rect2:
 	var panel := drawer_rect(owner)
@@ -1047,16 +1071,9 @@ func draw_reminder(g,m) -> void:
 	var enter := smoothstep(0,1,clampf(reminder_age/0.35,0,1))
 	var leave := smoothstep(0,1,clampf((reminder_age-3.8)/0.7,0,1))
 	var alpha := enter*(1-leave)
-	var rect := Rect2(465,603+22*(1-enter)+18*leave,510,62)
+	var rect := drawer_tab(0)
 	var style = m.card_style(false)
 	style.bg_color = Color(0.05,0.10,0.12,alpha)
 	style.border_color = Color(1,0.69,0.28,alpha)
 	g.draw_style_box(style,rect)
-	var key := Rect2(rect.position+Vector2(16,12),Vector2(105,38))
-	g.draw_rect(key,Color(0.25,0.19,0.10,alpha))
-	g.draw_rect(key,Color(1,0.78,0.40,alpha*(0.7+0.3*sin(reminder_age*5))),false,2)
-	g.label_at(key.position+Vector2(17,26),"SPACE",19,Color(1,0.87,0.62,alpha))
-	g.label_at(rect.position+Vector2(138,29),"HOLD TO VIEW YOUR JOKERS",18,Color(1,0.76,0.40,alpha))
-	g.label_at(rect.position+Vector2(138,49),"RELEASE TO CLOSE",12,Color(0.73,0.79,0.77,alpha))
-	g.draw_line(rect.position+Vector2(12,59),rect.position+Vector2(12+486*(1-reminder_age/REMINDER_TIME),59),Color(1,0.65,0.25,alpha),2)
-
+	g.label_at(rect.position+Vector2(17,25),"HOLD SPACE / YOUR JOKERS",18,Color(1,0.87,0.62,alpha))

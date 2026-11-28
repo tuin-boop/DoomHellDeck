@@ -18,6 +18,10 @@ func _ready() -> void:
 		add_child(voice)
 		voices.append(voice)
 
+func load_presentation_sounds() -> void:
+	for name in ["multhit1","multhit2","card1","card3","cardFan2","cardSlide1","cardSlide2","crumple1","crumple2","crumpleLong1","chips1","chips2","coin1","coin2","coin3","coin4","coin5","coin6","coin7","foil1","foil2","holo1","polychrome1","negative","glass1","gong","timpani","whoosh","whoosh1","whoosh_long","magic_crumple","gold_seal","button","cancel","highlight1","highlight2"]:
+		sounds["BL_"+name] = load("res://assets/presentation/audio/"+name+".ogg")
+
 func play(key: String, volume := -10.0) -> bool:
 	if not sounds.has(key) or voices.is_empty():
 		return false
